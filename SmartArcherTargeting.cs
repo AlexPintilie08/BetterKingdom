@@ -40,26 +40,30 @@ namespace BetterKingdom.Collectors
             if (!Enabled || archer == null) return;
             using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.SmartArchers))
             {
+#if BETTERKINGDOM_MACOS
+            GameObject[] scannerResults = null;
+#else
             Il2CppReferenceArray<GameObject> scannerResults = null;
+#endif
             float now;
             try
             {
                 now = Time.unscaledTime;
                 if (!CanRunForDefense(archer, now)) return;
                 _attempts++;
-                Scanner scanner = archer._enemyScanner;
+                Scanner scanner = GameAccess.Read<Scanner>(archer, "_enemyScanner");
                 if (scanner == null) { _noTarget++; ReportIfDue(now); return; }
 
-                scanner.Refresh(false);
+                GameAccess.Invoke(scanner, "Refresh", false);
                 int resultCount = scanner.GetAll(out scannerResults);
                 if (scannerResults == null) { _noTarget++; ReportIfDue(now); return; }
                 int count = Mathf.Clamp(resultCount, 0, scannerResults.Length);
                 CandidateRules.Clear();
                 CandidateObjects.Clear();
                 int archerId = archer.GetInstanceID();
-                IntPtr archerPointer = archer.Pointer;
+                IntPtr archerPointer = NativeObjectIdentity.Get(archer);
                 int currentTargetId = 0;
-                GameObject currentTarget = archer._shootingTarget;
+                GameObject currentTarget = GameAccess.Read<GameObject>(archer, "_shootingTarget");
                 if (currentTarget != null) currentTargetId = currentTarget.GetInstanceID();
                 float range = archer.shootRange;
                 if (!Finite(range) || range <= 0f) { _noTarget++; ReportIfDue(now); return; }
@@ -74,7 +78,7 @@ namespace BetterKingdom.Collectors
                     Enemy enemy = target.GetComponent<Enemy>();
                     if (enemy == null || !Enemy.IsActiveThreat(enemy)) continue;
                     int targetId = target.GetInstanceID();
-                    IntPtr targetPointer = target.Pointer;
+                    IntPtr targetPointer = NativeObjectIdentity.Get(target);
                     if (targetId == 0 || targetPointer == IntPtr.Zero) continue; // Negative Unity instance IDs are valid.
                     Vector3 targetPosition = target.transform.position;
                     float dx = targetPosition.x - origin.x;
@@ -100,7 +104,7 @@ namespace BetterKingdom.Collectors
                     if (currentEnemy != null && Enemy.IsActiveThreat(currentEnemy))
                     {
                         int id = currentTarget.GetInstanceID();
-                        IntPtr pointer = currentTarget.Pointer;
+                        IntPtr pointer = NativeObjectIdentity.Get(currentTarget);
                         Vector3 p = currentTarget.transform.position;
                         float dx = p.x - origin.x, dy = p.y - origin.y;
                         float distanceSquared = dx * dx + dy * dy;
@@ -130,12 +134,12 @@ namespace BetterKingdom.Collectors
                 GameObject chosen = CandidateObjects[selected];
                 if (chosen == null) { _noTarget++; ReportIfDue(now); return; }
                 int chosenId = chosen.GetInstanceID();
-                IntPtr chosenPointer = chosen.Pointer;
+                IntPtr chosenPointer = NativeObjectIdentity.Get(chosen);
                 if (chosenId == 0 || chosenPointer == IntPtr.Zero) { _noTarget++; ReportIfDue(now); return; }
                 ReleaseArcherClaim(archerId, archerPointer);
                 if (chosen != currentTarget)
                 {
-                    archer._shootingTarget = chosen;
+                    GameAccess.Write<GameObject>(archer, "_shootingTarget", chosen);
                     _retargets++;
                 }
                 Claims[chosenId] = new Claim
@@ -170,7 +174,7 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                if (archer != null) ReleaseArcherClaim(archer.GetInstanceID(), archer.Pointer);
+                if (archer != null) ReleaseArcherClaim(archer.GetInstanceID(), NativeObjectIdentity.Get(archer));
             }
             catch { }
         }
@@ -266,7 +270,7 @@ namespace BetterKingdom.Collectors
         { return !float.IsNaN(value) && !float.IsInfinity(value); }
     }
 
-    [HarmonyPatch(typeof(Archer), nameof(Archer.FireArrow), typeof(int), typeof(bool))]
+    [HarmonyPatch(typeof(Archer), "FireArrow", typeof(int), typeof(bool))]
     internal static class SmartArcherTargetSelectionPatch
     {
         private static bool Prepare() { return SmartArcherTargeting.Enabled; }

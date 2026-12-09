@@ -511,7 +511,7 @@ namespace BetterKingdom.Collectors
                     if (worker == null || worker.gameObject == null || !worker.gameObject.activeInHierarchy) continue;
                     observed++;
                     if (worker.transform.position.x < center) left++; else right++;
-                    if (worker._currentWork != null || worker._queuedWork != null) busy++;
+                    if (GameAccess.Read<Workable>(worker, "_currentWork") != null || GameAccess.Read<Workable>(worker, "_queuedWork") != null) busy++;
                 }
                 int free;
                 if (!HudLayoutRules.TryValidateWorkerCounts(registered, observed, busy, out free) ||
@@ -555,11 +555,11 @@ namespace BetterKingdom.Collectors
                     if (instanceId == 0 || !_seenArcherIds.Add(instanceId)) continue;
 
                     bool flaggedAsKnightSoldier = archer.isKnightSoldier;
-                    Knight owner = archer._knight;
+                    Knight owner = GameAccess.Read<Knight>(archer, "_knight");
                     bool linkedByKnight = false;
                     if (owner != null && owner.gameObject != null && owner.isActiveAndEnabled &&
-                        nativeKnights.Contains(owner) && owner._archers != null)
-                        linkedByKnight = owner._archers.Contains(archer);
+                        nativeKnights.Contains(owner) && GameAccess.Read<System.Collections.Generic.HashSet<Archer>>(owner, "_archers") != null)
+                        linkedByKnight = GameAccess.Read<System.Collections.Generic.HashSet<Archer>>(owner, "_archers").Contains(archer);
 
                     if (flaggedAsKnightSoldier && linkedByKnight)
                     {
@@ -606,7 +606,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 var nativePikemen = kingdom.Pikemen;
-                var nativeCharacters = kingdom._characters;
+                var nativeCharacters = GameAccess.Read<System.Collections.Generic.HashSet<Character>>(kingdom, "_characters");
                 if (nativePikemen == null || nativeCharacters == null)
                 { _pikeLine = "Pikes --"; return; }
 
@@ -828,10 +828,10 @@ namespace BetterKingdom.Collectors
             currentHitPoints = maximumHitPoints = 0;
             display = "--";
             if (wall == null) return false;
-            Damageable damageable = wall._damageable;
+            Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
             if (damageable == null) return false;
             currentHitPoints = damageable.hitPoints;
-            maximumHitPoints = wall.GetTotalMaxHitPoints();
+            maximumHitPoints = GameAccess.Invoke<int>(wall, "GetTotalMaxHitPoints");
             return WallIntegrityRules.TryFormatHealth(currentHitPoints, maximumHitPoints, out display);
         }
 

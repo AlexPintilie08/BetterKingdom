@@ -50,14 +50,14 @@ namespace BetterKingdom.Collectors
         }
     }
 
-    [HarmonyPatch(typeof(Worker), nameof(Worker.Awake))]
+    [HarmonyPatch(typeof(Worker), "Awake")]
     internal static class WorkerTuningAwakePatch
     {
         [HarmonyPostfix]
         private static void Postfix(Worker __instance) { WorkerTuning.Apply(__instance); }
     }
 
-    [HarmonyPatch(typeof(Worker), nameof(Worker.OnDestroy))]
+    [HarmonyPatch(typeof(Worker), "OnDestroy")]
     internal static class WorkerTuningDestroyPatch
     {
         [HarmonyPostfix]

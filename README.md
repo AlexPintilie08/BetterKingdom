@@ -22,9 +22,11 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | Larger Camps | Included with configurable native camp capacity and interval. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
 | Collector system | Collector AI, shop, bag, economy, NPC, graphics and persistence files remain in the source tree, but are excluded from the main project's explicit Compile list. The integrated shop and standalone prototype are not active features of this DLL. Collector recruitment, purchases, collection and Banker deposits are not provided by v1.9.63. |
-| macOS | Source has a conditional build symbol, but native macOS/IL2CPP compatibility has not been validated. No macOS build is represented as supported. |
+| macOS | Experimental `macos-port` branch targets BepInEx 5 on the local Mono backend and builds against the installed game's managed assemblies. Runtime loading and gameplay are not yet validated. |
 
 ## Build requirements
+
+For the in-progress macOS port and its verified local target, see [MACOS_PORT.md](MACOS_PORT.md). The Mac build references the local game's managed assemblies and staged BepInEx 5 files; it does not generate IL2CPP interop assemblies.
 
 Use a Windows machine with the .NET SDK and a licensed Kingdom Two Crowns installation with BepInEx 6 IL2CPP installed. The game and BepInEx files are build references only and are intentionally not redistributed.
 

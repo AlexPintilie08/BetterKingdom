@@ -115,7 +115,7 @@ namespace BetterKingdom.Collectors
                     if (!IsActive(worker)) continue;
                     activeWorkers++;
                     int workerId = worker.GetInstanceID();
-                    IntPtr workerPointer = worker.Pointer;
+                    IntPtr workerPointer = NativeObjectIdentity.Get(worker);
                     if (workerId == 0 || workerPointer == IntPtr.Zero) continue;
                     ActiveWorkerIds.Add(workerId);
                     int found = FindSector(worker.transform.position.x, Sectors);
@@ -156,7 +156,7 @@ namespace BetterKingdom.Collectors
                         }
                         else
                         {
-                            Mover pendingMover = worker._mover;
+                            Mover pendingMover = GameAccess.Read<Mover>(worker, "_mover");
                             if (pendingMover != null && pendingMover.movingToGoal)
                             {
                                 moving++;
@@ -215,7 +215,7 @@ namespace BetterKingdom.Collectors
                     if (current == target || (!fulfillingCliffQuota && current >= 0 &&
                         _sectorCounts[current] <= _sectorCounts[target] + 1)) continue;
 
-                    Mover mover = worker._mover;
+                    Mover mover = GameAccess.Read<Mover>(worker, "_mover");
                     if (mover == null) continue;
                     float currentX = worker.transform.position.x;
                     float targetX = Sectors[target].Center;
@@ -233,7 +233,7 @@ namespace BetterKingdom.Collectors
                     // accidentally passed world Y as movement speed.
                     mover.SetGoalNoHaglet(targetX, speed);
                     int workerId = worker.GetInstanceID();
-                    IntPtr workerPointer = worker.Pointer;
+                    IntPtr workerPointer = NativeObjectIdentity.Get(worker);
                     if (workerId != 0 && workerPointer != IntPtr.Zero)
                         PendingMovements[workerId] = new PendingMovement
                         { WorkerPointer = workerPointer, TargetSector = target, TargetX = targetX, AssignedAt = Time.unscaledTime };
@@ -454,7 +454,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 return worker != null && worker.gameObject != null && worker.gameObject.activeInHierarchy &&
-                    worker.isActiveAndEnabled && !worker.IsGrabbed() && !worker.IsInert();
+                    worker.isActiveAndEnabled && !GameAccess.Invoke<bool>(worker, "IsGrabbed") && !GameAccess.Invoke<bool>(worker, "IsInert");
             }
             catch { return false; }
         }
@@ -463,9 +463,9 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                return worker != null && worker._currentWork == null && worker._queuedWork == null &&
-                    worker._targetTool == null &&
-                    worker.currentFormation == null && worker.IsAvailable();
+                return worker != null && GameAccess.Read<Workable>(worker, "_currentWork") == null && GameAccess.Read<Workable>(worker, "_queuedWork") == null &&
+                    GameAccess.Read<Droppable>(worker, "_targetTool") == null &&
+                    GameAccess.Read<Formation>(worker, "currentFormation") == null && worker.IsAvailable();
             }
             catch { return false; }
         }

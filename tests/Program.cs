@@ -611,12 +611,13 @@ internal static class Program
             correction.Contains("BeginNativeGuardDepthAssignment") &&
             correction.Contains("CompleteNativeGuardDepthAssignment") &&
             correction.Contains("Side __0, ref int __1") &&
-            correction.Contains("depth = 0") && correction.Contains("archer._guardRandomOffset = state.NormalizedRandomOffset") &&
+            correction.Contains("depth = 0") && correction.Contains("GameAccess.Write<float>(archer, \"_guardRandomOffset\", state.NormalizedRandomOffset)") &&
             correction.Contains("kingdom.DistributeFreeArchers()"),
             "source contract: native guard assignment owns compact depth and reconciles through native distribution");
-        True(correction.Contains("archer.isKnightSoldier || archer._knight != null") &&
-            correction.Contains("archer.inGuardSlot ||") && correction.Contains("kingdom._hasOverrideGuardPosition") &&
-            correction.Contains("archer.ShouldPlayerControl()") && correction.Contains("TryGetColliderClearBoundary") &&
+        True(correction.Contains("archer.isKnightSoldier || GameAccess.Read<Knight>(archer, \"_knight\") != null") &&
+            correction.Contains("archer.inGuardSlot ||") && correction.Contains("GameAccess.Read<bool>(kingdom, \"_hasOverrideGuardPosition\")") &&
+            correction.Contains("GameAccess.Read<GuardSlot>(archer, \"_guardSlot\") != null") &&
+            correction.Contains("GameAccess.Invoke<bool>(archer, \"ShouldPlayerControl\")") && correction.Contains("TryGetColliderClearBoundary") &&
             correction.Contains("collider.isTrigger") && correction.Contains("!collider.enabled"),
             "source contract: only independent free Archers with verified solid collider geometry can be normalized");
         True(correction.Contains("private static bool Prepare() => false;") &&
@@ -746,7 +747,7 @@ internal static class Program
             "custom defensive spacing planners are excluded while native Army behavior, Worker dispatch, and gated blessings remain");
         int reconcilePosition = worker.IndexOf("private static bool ReconcilePendingAndCheckAvailability", StringComparison.Ordinal);
         int snapshotPosition = worker.IndexOf("nativeWorkers.CopyTo(_workerSnapshot, 0)", StringComparison.Ordinal);
-        int availabilityPosition = worker.IndexOf("worker._currentWork == null && worker._queuedWork == null && worker.IsAvailable()", StringComparison.Ordinal);
+        int availabilityPosition = worker.IndexOf("GameAccess.Read<Workable>(worker, \"_currentWork\") == null && GameAccess.Read<Workable>(worker, \"_queuedWork\") == null && worker.IsAvailable()", StringComparison.Ordinal);
         True(worker.Contains("kingdom.GetTotalWork()", StringComparison.Ordinal) &&
             worker.Contains("chosenWorker.AssignJob(chosenWork.Work)", StringComparison.Ordinal) &&
             worker.Contains("WorkerNoCandidateBackoff(interval)", StringComparison.Ordinal) &&
@@ -773,20 +774,20 @@ internal static class Program
             worker.Contains("EnableSmartWorkerJobDispatch.Value", StringComparison.Ordinal) &&
             runtime.Contains("SmartWorkerJobPlanner.Tick(kingdom, game)", StringComparison.Ordinal),
             "disabled SmartWorkers dispatcher performs no planner tick or global scene scan");
-        True(archerTargeting.Contains("[HarmonyPatch(typeof(Archer), nameof(Archer.FireArrow), typeof(int), typeof(bool))]", StringComparison.Ordinal) &&
-            archerTargeting.Contains("scanner.Refresh(false)", StringComparison.Ordinal) &&
+        True(archerTargeting.Contains("[HarmonyPatch(typeof(Archer), \"FireArrow\", typeof(int), typeof(bool))]", StringComparison.Ordinal) &&
+            archerTargeting.Contains("GameAccess.Invoke(scanner, \"Refresh\", false)", StringComparison.Ordinal) &&
             archerTargeting.Contains("scanner.GetAll(out scannerResults)", StringComparison.Ordinal) &&
             archerTargeting.Contains("Enemy.IsActiveThreat(enemy)", StringComparison.Ordinal) &&
             archerTargeting.Contains("archer.isKnightSoldier ||", StringComparison.Ordinal) &&
             archerTargeting.Contains("archer.inGuardSlot", StringComparison.Ordinal) &&
             archerTargeting.Contains("kingdom.isDaytime", StringComparison.Ordinal) &&
-            archerTargeting.Contains("archer._shootingTarget = chosen", StringComparison.Ordinal) &&
+            archerTargeting.Contains("GameAccess.Write<GameObject>(archer, \"_shootingTarget\", chosen)", StringComparison.Ordinal) &&
             archerTargeting.Contains("private static bool Prepare() { return SmartArcherTargeting.Enabled; }", StringComparison.Ordinal) &&
             archerTargeting.Contains("scannerResults = null", StringComparison.Ordinal),
             "optional Archer targeting uses native Scanner only, is night/field scoped, preserves native firing, and releases IL2CPP references");
         True(statues.Contains("CampaignSaveData.GetDeityStatus(deity, campaign)", StringComparison.Ordinal) &&
             statues.Contains("Statue.DeityStatus.Activated", StringComparison.Ordinal) &&
-            statues.Contains("Wall.GetTotalMaxHitPoints", StringComparison.Ordinal) &&
+            statues.Contains("[HarmonyPatch(typeof(Wall), \"GetTotalMaxHitPoints\")]", StringComparison.Ordinal) &&
             statues.Contains("internal static void MarkDirty()", StringComparison.Ordinal) &&
             statues.Contains("_pendingReconcile = true;", StringComparison.Ordinal) &&
             statues.Contains("StatueBlessingResolver.MarkDirty();", StringComparison.Ordinal) &&
@@ -805,10 +806,10 @@ internal static class Program
             statues.Contains("Plugin.EnableBuilderRepairSpeed != null && Plugin.EnableBuilderRepairSpeed.Value;", StringComparison.Ordinal),
             "statue Harmony hooks are omitted at patch time while their feature gates are disabled");
         True(!statues.Contains("damageable.hitPoints =", StringComparison.Ordinal) &&
-            statues.Contains("farmer._farmTime = result", StringComparison.Ordinal) &&
+            statues.Contains("GameAccess.Write<float>(farmer, \"_farmTime\", result)", StringComparison.Ordinal) &&
             statues.Contains("worker.workTime = result", StringComparison.Ordinal) &&
-            statues.Contains("baseline.NativePointer == farmer.Pointer", StringComparison.Ordinal) &&
-            statues.Contains("baseline.NativePointer == worker.Pointer", StringComparison.Ordinal),
+            statues.Contains("baseline.NativePointer == NativeObjectIdentity.Get(farmer)", StringComparison.Ordinal) &&
+            statues.Contains("baseline.NativePointer == NativeObjectIdentity.Get(worker)", StringComparison.Ordinal),
             "statue effects change bounded native work intervals, do not heal current wall HP, and validate native identity before restoring baselines");
         True(!army.Contains("WallSpacingMultiplier", StringComparison.Ordinal) &&
             !army.Contains("MinWallDistanceMultiplier", StringComparison.Ordinal) &&
@@ -1136,7 +1137,7 @@ internal static class Program
             "transaction and selection blockers retain distinct actionable diagnostic codes");
         True(source.Contains("AUTOBANKER PURCHASE Campaign=", StringComparison.Ordinal) &&
             source.Contains("Result=PURCHASE_CONFIRMED", StringComparison.Ordinal) &&
-            source.Contains("SetSummary(\"Bank\", banker._stashedCoins)", StringComparison.Ordinal),
+            source.Contains("SetSummary(\"Bank\", GameAccess.Read<int>(banker, \"_stashedCoins\"))", StringComparison.Ordinal),
             "confirmed purchase diagnostics use post-transaction balance readbacks");
         True(source.Contains("_nextCheck = Time.unscaledTime + BatchTransactionCooldownSeconds", StringComparison.Ordinal) &&
             source.Contains("private const float BatchTransactionCooldownSeconds = 0.35f", StringComparison.Ordinal) &&
@@ -1849,13 +1850,13 @@ internal static class Program
             !clockSource.Contains("KeyCode.B", StringComparison.Ordinal), "integrated DayClock has no unrequested B hotkey and guards native state");
         True(clockRules.Contains("TryFormat", StringComparison.Ordinal) &&
             !clockRules.Contains("KingdomMod.DayClock", StringComparison.Ordinal), "clock formatting is independent of the DayClock plugin");
-        True(workerTuning.Contains("typeof(Worker), nameof(Worker.Awake)", StringComparison.Ordinal) &&
+        True(workerTuning.Contains("typeof(Worker), \"Awake\"", StringComparison.Ordinal) &&
             workerTuning.Contains("LegacyModSettings.IsAssemblyLoaded(\"FasterWorker\")", StringComparison.Ordinal),
             "Worker speed tuning is scoped to Worker.Awake and suppresses duplicate legacy tuning");
         True(workerDistribution.Contains("kingdom.Walls", StringComparison.Ordinal) &&
             workerDistribution.Contains("kingdom.IsWithinIntactWalls", StringComparison.Ordinal) &&
-            workerDistribution.Contains("worker._currentWork == null", StringComparison.Ordinal) &&
-            workerDistribution.Contains("worker._queuedWork == null", StringComparison.Ordinal) &&
+            workerDistribution.Contains("GameAccess.Read<Workable>(worker, \"_currentWork\") == null", StringComparison.Ordinal) &&
+            workerDistribution.Contains("GameAccess.Read<Workable>(worker, \"_queuedWork\") == null", StringComparison.Ordinal) &&
             workerDistribution.Contains("SetGoalNoHaglet", StringComparison.Ordinal),
             "worker distribution uses live wall geometry and avoids workers with native work assignments");
         True(workerDistribution.Contains("SetGoalNoHaglet(targetX, speed)", StringComparison.Ordinal) &&
@@ -1865,7 +1866,7 @@ internal static class Program
         True(armyTuning.Contains("kingdom.Archers.Contains(owner)", StringComparison.Ordinal) &&
             armyTuning.Contains("HarmonyFinalizer", StringComparison.Ordinal),
             "temporary arrow tuning is limited to registered player-side Archers and restores hit damage");
-        True(camps.Contains("typeof(BeggarCamp), nameof(BeggarCamp.Awake)", StringComparison.Ordinal) &&
+        True(camps.Contains("typeof(BeggarCamp), \"Awake\"", StringComparison.Ordinal) &&
             camps.Contains("DewMods.LargerCamps.IL2CPP", StringComparison.Ordinal),
             "camp integration is scoped to new native camp initialization and suppresses duplicate plugin behavior");
         True(renderer.Contains("liveIsland == islandIndex", StringComparison.Ordinal) &&
@@ -1887,7 +1888,7 @@ internal static class Program
             renderer.Contains("_cliffSideLine", StringComparison.Ordinal), "HUD statistics are grouped beneath each profession");
         True(renderer.Contains("archer.transform.position.x < center", StringComparison.Ordinal) &&
             renderer.Contains("TryResolveArcherDistribution", StringComparison.Ordinal) &&
-            renderer.Contains("owner._archers.Contains(archer)", StringComparison.Ordinal),
+            renderer.Contains("GameAccess.Read<System.Collections.Generic.HashSet<Archer>>(owner, \"_archers\").Contains(archer)", StringComparison.Ordinal),
             "archer sides use live positions only after excluding reciprocal Knight assignments");
         True(!renderer.Contains("_fpsLine", StringComparison.Ordinal) &&
             !runtimeDriver.Contains("HudFrameRate", StringComparison.Ordinal) &&
@@ -2054,7 +2055,7 @@ internal static class Program
         True(renderer.Contains("var nativeArchers = kingdom.Archers", StringComparison.Ordinal) &&
             renderer.Contains("nativeArchers.CopyTo(_archerSnapshot, 0)", StringComparison.Ordinal) &&
             renderer.Contains("archer.isKnightSoldier", StringComparison.Ordinal) &&
-            renderer.Contains("owner._archers.Contains(archer)", StringComparison.Ordinal),
+            renderer.Contains("GameAccess.Read<System.Collections.Generic.HashSet<Archer>>(owner, \"_archers\").Contains(archer)", StringComparison.Ordinal),
             "archer assignment uses native collection membership and reciprocal Knight ownership");
         True(renderer.Contains("FindObjectsOfType<Ninja>()", StringComparison.Ordinal) &&
             renderer.Contains("CountUniqueUnitIds", StringComparison.Ordinal),
@@ -2072,7 +2073,7 @@ internal static class Program
         True(wallSampling.Contains("kingdom.Walls", StringComparison.Ordinal) &&
             wallSampling.Contains("CampfireWorldPosition", StringComparison.Ordinal) &&
             renderer.Contains("damageable.hitPoints", StringComparison.Ordinal) &&
-            renderer.Contains("wall.GetTotalMaxHitPoints()", StringComparison.Ordinal) &&
+            renderer.Contains("GameAccess.Invoke<int>(wall, \"GetTotalMaxHitPoints\")", StringComparison.Ordinal) &&
             !wallSampling.Contains("FindObjectsOfType<", StringComparison.Ordinal),
             "wall integrity reads native outer Wall Damageable health on the existing throttled population cadence");
         True(hudRebuild.Contains("VillageHudTextRules.BuildCompactText", StringComparison.Ordinal) &&
@@ -2422,7 +2423,7 @@ internal static class Program
         True(hud.Contains("!wall.isIntact", StringComparison.Ordinal) &&
             hud.Contains("WallIntegrityRules.IsMoreOutward", StringComparison.Ordinal) &&
             hud.Contains("damageable.hitPoints", StringComparison.Ordinal) &&
-            hud.Contains("wall.GetTotalMaxHitPoints()", StringComparison.Ordinal) &&
+            hud.Contains("GameAccess.Invoke<int>(wall, \"GetTotalMaxHitPoints\")", StringComparison.Ordinal) &&
             !hud.Contains("damageable.HealthPercentage", StringComparison.Ordinal),
             "Wall Integrity selects the outermost intact wall and reads current HP against its effective native/statue maximum");
         True(workers.Contains("TryCreateSafeSectorInterval", StringComparison.Ordinal) &&
@@ -2435,7 +2436,7 @@ internal static class Program
         True(workerJobs.Contains("chosenWorker.AssignJob(chosenWork.Work)", StringComparison.Ordinal) &&
             workerJobs.Contains("ConfirmPendingAssignment", StringComparison.Ordinal) &&
             workerJobs.Contains("SampleRepairMonitors", StringComparison.Ordinal) &&
-            workerJobs.Contains("wall.GetTotalMaxHitPoints()", StringComparison.Ordinal) &&
+            workerJobs.Contains("GameAccess.Invoke<int>(wall, \"GetTotalMaxHitPoints\")", StringComparison.Ordinal) &&
             workerJobs.Contains("wall.JobAvailable()", StringComparison.Ordinal) &&
             workerJobs.Contains("wall repair assigned", StringComparison.Ordinal) &&
             workerJobs.Contains("wall repair observed", StringComparison.Ordinal) &&

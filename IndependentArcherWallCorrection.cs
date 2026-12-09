@@ -304,7 +304,7 @@ namespace BetterKingdom.Collectors
         private static bool TryReadNativeState(Archer archer, out int state)
         {
             state = 0;
-            var behaviour = archer == null ? null : archer.behaviour;
+            var behaviour = archer == null ? null : GameAccess.Read<object>(archer, "behaviour");
             var haglet = behaviour == null ? null : behaviour.TryCast<Coatsink.Common.Haglet>();
             if (haglet == null) return false;
             state = haglet.latestGoto;
@@ -313,21 +313,21 @@ namespace BetterKingdom.Collectors
 
         private static bool OwnsNativeWallDefense(Archer archer, Kingdom kingdom)
         {
-            if (archer == null || kingdom == null || kingdom._hasOverrideGuardPosition) return false;
+            if (archer == null || kingdom == null || GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition")) return false;
             if (!TryReadNativeState(archer, out int state)) return false;
-            if (state == Archer.GoToWall) return true;
-            if (state != Archer.Stand) return false;
+            if (state == GameAccess.ReadConstant<int>(typeof(Archer), "GoToWall")) return true;
+            if (state != GameAccess.ReadConstant<int>(typeof(Archer), "Stand")) return false;
             // Already-arrived defenders may be idle: ShouldGoToWall compares against the
             // original depth-spread target and deliberately returns false at that target.
             // Never take ownership of Hunt/Flee/tower/escort/attack states.
             bool safe = kingdom.isSafe;
-            return ArcherDefensePositionRules.IsWallDefenseOwner(state, Archer.GoToWall, Archer.Stand,
-                safe && archer.ShouldGoToWall(), safe);
+            return ArcherDefensePositionRules.IsWallDefenseOwner(state, GameAccess.ReadConstant<int>(typeof(Archer), "GoToWall"), GameAccess.ReadConstant<int>(typeof(Archer), "Stand"),
+                safe && GameAccess.Invoke<bool>(archer, "ShouldGoToWall"), safe);
         }
 
         private static float NativeArrivalTolerance()
         {
-            float epsilon = Mover.PositionEpsilon;
+            float epsilon = GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon");
             return Finite(epsilon) && epsilon > 0f ? epsilon : Physics2D.defaultContactOffset;
         }
 
@@ -343,11 +343,11 @@ namespace BetterKingdom.Collectors
                 {
                     if (archer.gameObject == null || !archer.gameObject.activeInHierarchy)
                     { UpdateArcherDiagnostic(diagnosticId, archer, ArcherDiagnosticStage.ExcludedInactive, false, null); return; }
-                    if (archer.isKnightSoldier || archer._knight != null)
+                    if (archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null)
                     { UpdateArcherDiagnostic(diagnosticId, archer, ArcherDiagnosticStage.ExcludedKnightEscort, false, null); return; }
-                    if (archer.inGuardSlot || archer._guardSlot != null)
+                    if (archer.inGuardSlot || GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null)
                     { UpdateArcherDiagnostic(diagnosticId, archer, ArcherDiagnosticStage.ExcludedGuardSlot, false, null); return; }
-                    if (archer.ShouldPlayerControl())
+                    if (GameAccess.Invoke<bool>(archer, "ShouldPlayerControl"))
                     { UpdateArcherDiagnostic(diagnosticId, archer, ArcherDiagnosticStage.ExcludedPlayerControl, false, null); return; }
                     if (!Managers.InstExists || Managers.IsP2Active || !NetworkBigBoss.HasWorldAuth ||
                         Menu.IsMenuShown || Time.timeScale <= 0f)
@@ -363,8 +363,8 @@ namespace BetterKingdom.Collectors
 
                     int kingdomId = kingdom.GetInstanceID();
                     int island = game.currentLand;
-                    IntPtr kingdomPointer = kingdom.Pointer;
-                    IntPtr archerPointer = archer.Pointer;
+                    IntPtr kingdomPointer = NativeObjectIdentity.Get(kingdom);
+                    IntPtr archerPointer = NativeObjectIdentity.Get(archer);
                     int archerId = diagnosticId != 0 ? diagnosticId : archer.GetInstanceID();
                     if (kingdomId == 0 || kingdomPointer == IntPtr.Zero || archerPointer == IntPtr.Zero || archerId == 0)
                     {
@@ -390,8 +390,8 @@ namespace BetterKingdom.Collectors
                     Side side = rightSide ? Side.Right : Side.Left;
                     UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.Observed, true, rightSide);
 
-                    ArrowAttack activeAttack = archer.ActiveArrowAttack;
-                    if (activeAttack == null || activeAttack.Pointer == IntPtr.Zero)
+                    ArrowAttack activeAttack = GameAccess.ReadProperty<ArrowAttack>(archer, "ActiveArrowAttack");
+                    if (activeAttack == null || NativeObjectIdentity.Get(activeAttack) == IntPtr.Zero)
                     {
                         UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.NoActiveArrowAttack, true, rightSide);
                         CacheUnchangedTarget(kingdom, archer, archerId, archerPointer, IntPtr.Zero, island,
@@ -400,12 +400,12 @@ namespace BetterKingdom.Collectors
                         return;
                     }
                     if (!ArcherDefensePositionRules.TrySelectNormalShotRange(activeAttack.Range,
-                            activeAttack._shotMagnitude, activeAttack._arrowGravity, out float projectileRange))
+                            GameAccess.Read<float>(activeAttack, "_shotMagnitude"), GameAccess.Read<float>(activeAttack, "_arrowGravity"), out float projectileRange))
                     {
                         UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.InvalidProjectileData, true, rightSide);
                         return;
                     }
-                    Vector2 arrowOriginOffset = activeAttack._arrowOriginOffset;
+                    Vector2 arrowOriginOffset = GameAccess.Read<Vector2>(activeAttack, "_arrowOriginOffset");
                     if (!Finite(projectileRange) || projectileRange <= 0f ||
                         !Finite(arrowOriginOffset.x) || !Finite(arrowOriginOffset.y))
                     {
@@ -416,12 +416,12 @@ namespace BetterKingdom.Collectors
                         return;
                     }
 
-                    GameObject shootingTarget = archer._shootingTarget;
+                    GameObject shootingTarget = GameAccess.Read<GameObject>(archer, "_shootingTarget");
                     Enemy shootingEnemy = shootingTarget == null ? null : shootingTarget.GetComponent<Enemy>();
                     bool hasActiveThreat = shootingTarget != null && shootingTarget.activeInHierarchy &&
                         shootingEnemy != null && Enemy.IsActiveThreat(shootingEnemy);
                     Vector3 shootingTargetPosition = hasActiveThreat ? shootingTarget.transform.position : Vector3.zero;
-                    IntPtr targetPointer = hasActiveThreat ? shootingTarget.Pointer : IntPtr.Zero;
+                    IntPtr targetPointer = hasActiveThreat ? NativeObjectIdentity.Get(shootingTarget) : IntPtr.Zero;
                     float targetX = hasActiveThreat ? shootingTargetPosition.x : 0f;
                     float targetY = hasActiveThreat ? shootingTargetPosition.y : 0f;
                     float now = Time.unscaledTime;
@@ -429,7 +429,7 @@ namespace BetterKingdom.Collectors
                         cached.ArcherPointer == archerPointer && cached.KingdomPointer == kingdomPointer &&
                         cached.Island == island && cached.GeometryRevision == _geometryRevision &&
                         cached.IsDaytime == kingdom.isDaytime && cached.NativeTargetX.Equals(nativeTargetX) &&
-                        cached.ArrowAttackPointer == activeAttack.Pointer &&
+                        cached.ArrowAttackPointer == NativeObjectIdentity.Get(activeAttack) &&
                         cached.ProjectileRange.Equals(projectileRange) && cached.RangeTargetPointer == targetPointer &&
                         now < cached.NextRangeValidationAt &&
                         (!hasActiveThreat || (Math.Abs(cached.RangeTargetX - targetX) <= Math.Max(cached.PhysicalPitch, 0.001f) &&
@@ -462,7 +462,7 @@ namespace BetterKingdom.Collectors
                     if (wall == null || !wall.isIntact)
                     {
                         UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.WallNotIntact, true, rightSide);
-                        CacheUnchangedTarget(kingdom, archer, archerId, archerPointer, wallObject.Pointer, island,
+                        CacheUnchangedTarget(kingdom, archer, archerId, archerPointer, NativeObjectIdentity.Get(wallObject), island,
                             nativeTargetX, side, centerX, false,
                             "selected native wall is not intact; target left unchanged", wall);
                         return;
@@ -472,13 +472,13 @@ namespace BetterKingdom.Collectors
                     if (!Finite(wallX) || (rightSide ? wallX <= centerX : wallX >= centerX))
                     {
                         UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.WallSideMismatch, true, rightSide);
-                        CacheUnchangedTarget(kingdom, archer, archerId, archerPointer, wall.Pointer, island,
+                        CacheUnchangedTarget(kingdom, archer, archerId, archerPointer, NativeObjectIdentity.Get(wall), island,
                             nativeTargetX, side, centerX, false,
                             "native intact-wall geometry does not match target side; target left unchanged", wall);
                         return;
                     }
 
-                    IntPtr wallPointer = wall.Pointer;
+                    IntPtr wallPointer = NativeObjectIdentity.Get(wall);
                     if (wallPointer == IntPtr.Zero)
                     { UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.MissingWall, true, rightSide); return; }
 
@@ -517,12 +517,12 @@ namespace BetterKingdom.Collectors
                             ? nativeTargetX > wallBounds.min.x
                             : nativeTargetX < wallBounds.max.x;
 
-                        var nativeGuard = kingdom.GetGuardPosition(archer._guardSide);
+                        var nativeGuard = kingdom.GetGuardPosition(GameAccess.Read<Side>(archer, "_guardSide"));
                         bool sameGuardSide = nativeGuard.Key == side;
                         float nearBoundaryX = clearBoundaryX;
                         bool frontRowValid = sameGuardSide &&
                             ArcherDefensePositionRules.TryResolveSharedNearBoundary(nativeGuard.Value,
-                                archer._minDistanceFromWall, clearBoundaryX, centerX, rightSide ? 1 : -1,
+                                GameAccess.Read<float>(archer, "_minDistanceFromWall"), clearBoundaryX, centerX, rightSide ? 1 : -1,
                                 out nearBoundaryX);
                         bool nativeTargetSafe = targetInside && targetColliderClear && !targetBeyondWall &&
                             ArcherDefensePositionRules.IsBetweenCenterAndWall(centerX, nativeTargetX, wallX, rightSide);
@@ -670,7 +670,7 @@ namespace BetterKingdom.Collectors
                         ArcherPointer = archerPointer,
                         KingdomPointer = kingdomPointer,
                         WallPointer = wallPointer,
-                        ArrowAttackPointer = activeAttack.Pointer,
+                        ArrowAttackPointer = NativeObjectIdentity.Get(activeAttack),
                         RangeTargetPointer = targetPointer,
                         Island = island,
                         GeometryRevision = _geometryRevision,
@@ -737,14 +737,14 @@ namespace BetterKingdom.Collectors
             {
                 if (archer == null) return;
                 int id = archer.GetInstanceID();
-                IntPtr pointer = archer.Pointer;
+                IntPtr pointer = NativeObjectIdentity.Get(archer);
                 ArcherBodyColliders.Remove(pointer);
                 if (NativeGuardAssignments.TryGetValue(id, out NativeGuardAssignment nativeAssignment) &&
                     nativeAssignment.ArcherPointer == pointer)
                     RemoveNativeGuardAssignment(id);
                 ArcherDiagnostics.Remove(id);
                 if (TrackedArchers.TryGetValue(id, out Archer tracked) && tracked != null &&
-                    tracked.Pointer == pointer)
+                    NativeObjectIdentity.Get(tracked) == pointer)
                 {
                     UntrackArcher(id);
                     return;
@@ -780,11 +780,11 @@ namespace BetterKingdom.Collectors
                         out NativeGuardReject rejection))
                 {
                     _nativeGuardRejects[(int)rejection]++;
-                    if (rejection == NativeGuardReject.Role && archer != null && archer.Pointer != IntPtr.Zero)
+                    if (rejection == NativeGuardReject.Role && archer != null && NativeObjectIdentity.Get(archer) != IntPtr.Zero)
                     {
                         int id = archer.GetInstanceID();
                         if (NativeGuardAssignments.TryGetValue(id, out NativeGuardAssignment assigned) &&
-                            assigned.ArcherPointer == archer.Pointer)
+                            assigned.ArcherPointer == NativeObjectIdentity.Get(archer))
                             RemoveNativeGuardAssignment(id);
                     }
                     return;
@@ -814,19 +814,19 @@ namespace BetterKingdom.Collectors
                     return exception;
                 }
 
-                if (archer == null || archer.Pointer == IntPtr.Zero ||
-                    archer._guardSide != state.Side || archer._guardDepth != 0)
+                if (archer == null || NativeObjectIdentity.Get(archer) == IntPtr.Zero ||
+                    GameAccess.Read<Side>(archer, "_guardSide") != state.Side || GameAccess.Read<int>(archer, "_guardDepth") != 0)
                 {
                     RestoreOriginalGuardValues(archer, state);
                     _nativeGuardRejects[(int)NativeGuardReject.Commit]++;
                     return exception;
                 }
 
-                archer._guardRandomOffset = state.NormalizedRandomOffset;
+                GameAccess.Write<float>(archer, "_guardRandomOffset", state.NormalizedRandomOffset);
                 int sideSign = state.Side == Side.Right ? 1 : -1;
                 float reconstructed = ArcherDefensePositionRules.ComputeNativeGuardTargetX(
-                    state.GuardAnchorX, sideSign, archer._guardDepth, archer._unitSpacingAtWall,
-                    archer._minDistanceFromWall, archer._guardRandomOffset);
+                    state.GuardAnchorX, sideSign, GameAccess.Read<int>(archer, "_guardDepth"), GameAccess.Read<float>(archer, "_unitSpacingAtWall"),
+                    GameAccess.Read<float>(archer, "_minDistanceFromWall"), GameAccess.Read<float>(archer, "_guardRandomOffset"));
                 bool targetMatches = Finite(reconstructed) && Math.Abs(reconstructed - state.TargetX) <= 0.002f;
                 if (!targetMatches)
                 {
@@ -853,10 +853,10 @@ namespace BetterKingdom.Collectors
             rejection = NativeGuardReject.Role;
             if (Plugin.EnableIndependentArcherWallCorrection == null ||
                 !Plugin.EnableIndependentArcherWallCorrection.Value || archer == null ||
-                (side != Side.Left && side != Side.Right) || archer.Pointer == IntPtr.Zero ||
+                (side != Side.Left && side != Side.Right) || NativeObjectIdentity.Get(archer) == IntPtr.Zero ||
                 archer.gameObject == null || !archer.gameObject.activeInHierarchy ||
-                archer.isKnightSoldier || archer._knight != null || archer.inGuardSlot ||
-                archer._guardSlot != null || archer.ShouldPlayerControl()) return false;
+                archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot ||
+                GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null || GameAccess.Invoke<bool>(archer, "ShouldPlayerControl")) return false;
 
             rejection = NativeGuardReject.Runtime;
             if (!Managers.InstExists || Managers.IsP2Active || !NetworkBigBoss.HasWorldAuth ||
@@ -867,10 +867,10 @@ namespace BetterKingdom.Collectors
             Kingdom kingdom = managers == null ? null : managers.kingdom;
             Game game = managers == null ? null : managers.game;
             if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0 ||
-                kingdom._hasOverrideGuardPosition) return false;
+                GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition")) return false;
 
             int kingdomId = kingdom.GetInstanceID();
-            IntPtr kingdomPointer = kingdom.Pointer;
+            IntPtr kingdomPointer = NativeObjectIdentity.Get(kingdom);
             int archerId = archer.GetInstanceID();
             if (kingdomId == 0 || kingdomPointer == IntPtr.Zero || archerId == 0) return false;
             EnsureNativeGuardContext(kingdom, game.currentLand, requestDistribution: false);
@@ -879,7 +879,7 @@ namespace BetterKingdom.Collectors
             float centerX = kingdom.CampfireWorldPosition;
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
             Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
-            if (wall == null || !wall.isIntact || wall.Pointer == IntPtr.Zero ||
+            if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero ||
                 !Finite(centerX) || !Finite(wall.transform.position.x) ||
                 (side == Side.Right ? wall.transform.position.x <= centerX : wall.transform.position.x >= centerX))
                 return false;
@@ -900,9 +900,9 @@ namespace BetterKingdom.Collectors
 
             rejection = NativeGuardReject.Formula;
             float wallX = wall.transform.position.x;
-            float minimumWallDistance = archer._minDistanceFromWall;
-            float unitSpacingAtWall = archer._unitSpacingAtWall;
-            float originalRandomOffset = archer._guardRandomOffset;
+            float minimumWallDistance = GameAccess.Read<float>(archer, "_minDistanceFromWall");
+            float unitSpacingAtWall = GameAccess.Read<float>(archer, "_unitSpacingAtWall");
+            float originalRandomOffset = GameAccess.Read<float>(archer, "_guardRandomOffset");
             if (!ArcherDefensePositionRules.TryPlanNativeGuardSlot(nativeGuard.Value, wallX,
                     clearBoundaryX, centerX, minimumWallDistance, unitSpacingAtWall, originalDepth,
                     originalRandomOffset, side == Side.Right, out int normalizedDepth,
@@ -924,7 +924,7 @@ namespace BetterKingdom.Collectors
                 MinimumWallDistance = minimumWallDistance,
                 UnitSpacingAtWall = unitSpacingAtWall,
                 KingdomPointer = kingdomPointer,
-                WallPointer = wall.Pointer,
+                WallPointer = NativeObjectIdentity.Get(wall),
                 SceneHandle = archer.gameObject.scene.handle,
                 GeometryRevision = _geometryRevision,
                 Side = side
@@ -936,9 +936,9 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                if (archer == null || archer.Pointer == IntPtr.Zero) return;
-                archer._guardDepth = state.OriginalDepth;
-                archer._guardRandomOffset = state.OriginalRandomOffset;
+                if (archer == null || NativeObjectIdentity.Get(archer) == IntPtr.Zero) return;
+                GameAccess.Write<int>(archer, "_guardDepth", state.OriginalDepth);
+                GameAccess.Write<float>(archer, "_guardRandomOffset", state.OriginalRandomOffset);
             }
             catch { }
         }
@@ -946,7 +946,7 @@ namespace BetterKingdom.Collectors
         private static void RegisterNativeGuardAssignment(Archer archer, NativeGuardPatchState state)
         {
             int id = archer.GetInstanceID();
-            IntPtr pointer = archer.Pointer;
+            IntPtr pointer = NativeObjectIdentity.Get(archer);
             if (id == 0 || pointer == IntPtr.Zero) return;
             if (NativeGuardAssignments.TryGetValue(id, out NativeGuardAssignment existing) &&
                 existing.ArcherPointer != pointer)
@@ -1016,9 +1016,9 @@ namespace BetterKingdom.Collectors
 
         private static void EnsureNativeGuardContext(Kingdom kingdom, int island, bool requestDistribution)
         {
-            if (kingdom == null || kingdom.Pointer == IntPtr.Zero) return;
+            if (kingdom == null || NativeObjectIdentity.Get(kingdom) == IntPtr.Zero) return;
             int id = kingdom.GetInstanceID();
-            IntPtr pointer = kingdom.Pointer;
+            IntPtr pointer = NativeObjectIdentity.Get(kingdom);
             if (_nativeDepthKingdomId == id && _nativeDepthKingdomPointer == pointer && _nativeDepthIsland == island)
                 return;
 
@@ -1067,7 +1067,7 @@ namespace BetterKingdom.Collectors
                 }
 
                 bool contextChanged = _nativeDepthKingdomId != kingdom.GetInstanceID() ||
-                    _nativeDepthKingdomPointer != kingdom.Pointer || _nativeDepthIsland != game.currentLand;
+                    _nativeDepthKingdomPointer != NativeObjectIdentity.Get(kingdom) || _nativeDepthIsland != game.currentLand;
                 if (contextChanged) EnsureNativeGuardContext(kingdom, game.currentLand, requestDistribution: true);
 
                 using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.ArcherPlanner))
@@ -1125,14 +1125,14 @@ namespace BetterKingdom.Collectors
                 if (!NativeGuardAssignments.TryGetValue(id, out NativeGuardAssignment assignment))
                 { StaleNativeGuardIds.Add(id); continue; }
 
-                Archer archer = assignment.Instance != null && assignment.Instance.Pointer == assignment.ArcherPointer
+                Archer archer = assignment.Instance != null && NativeObjectIdentity.Get(assignment.Instance) == assignment.ArcherPointer
                     ? assignment.Instance : null;
-                if (archer == null || archer.Pointer == IntPtr.Zero || archer.gameObject == null ||
+                if (archer == null || NativeObjectIdentity.Get(archer) == IntPtr.Zero || archer.gameObject == null ||
                     archer.gameObject.scene.handle != assignment.SceneHandle || assignment.SceneHandle == 0 ||
-                    assignment.KingdomPointer != kingdom.Pointer || _nativeDepthIsland != island)
+                    assignment.KingdomPointer != NativeObjectIdentity.Get(kingdom) || _nativeDepthIsland != island)
                 { StaleNativeGuardIds.Add(id); continue; }
-                if (archer.isKnightSoldier || archer._knight != null || archer.inGuardSlot ||
-                    archer._guardSlot != null || archer.ShouldPlayerControl())
+                if (archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot ||
+                    GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null || GameAccess.Invoke<bool>(archer, "ShouldPlayerControl"))
                 { StaleNativeGuardIds.Add(id); continue; }
 
                 _nativeGuardSamples++;
@@ -1141,23 +1141,23 @@ namespace BetterKingdom.Collectors
                 {
                     _nativeGuardRightActualMin = Math.Min(_nativeGuardRightActualMin, actualX);
                     _nativeGuardRightActualMax = Math.Max(_nativeGuardRightActualMax, actualX);
-                    if (archer._guardDepth != 0) _nativeGuardRightDepthNonzero++;
+                    if (GameAccess.Read<int>(archer, "_guardDepth") != 0) _nativeGuardRightDepthNonzero++;
                 }
                 else
                 {
                     _nativeGuardLeftActualMin = Math.Min(_nativeGuardLeftActualMin, actualX);
                     _nativeGuardLeftActualMax = Math.Max(_nativeGuardLeftActualMax, actualX);
-                    if (archer._guardDepth != 0) _nativeGuardLeftDepthNonzero++;
+                    if (GameAccess.Read<int>(archer, "_guardDepth") != 0) _nativeGuardLeftDepthNonzero++;
                 }
 
-                float nativeTargetX = archer.GetWallTargetPos();
+                float nativeTargetX = GameAccess.Invoke<float>(archer, "GetWallTargetPos");
                 if (ArcherDefensePositionRules.HasArrived(actualX, assignment.TargetX,
-                        Math.Max(Mover.PositionEpsilon, 0.08f))) _nativeGuardConverged++;
-                Mover mover = archer._mover;
-                if (mover != null && mover.Pointer != IntPtr.Zero)
+                        Math.Max(GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon"), 0.08f))) _nativeGuardConverged++;
+                Mover mover = GameAccess.Read<Mover>(archer, "_mover");
+                if (mover != null && NativeObjectIdentity.Get(mover) != IntPtr.Zero)
                 {
                     float goalX = mover.GetGoal().x;
-                    if (Finite(goalX) && Math.Abs(goalX - assignment.TargetX) > Math.Max(Mover.PositionEpsilon, 0.08f))
+                    if (Finite(goalX) && Math.Abs(goalX - assignment.TargetX) > Math.Max(GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon"), 0.08f))
                         _nativeGuardGoalMismatch++;
                 }
                 if (Finite(nativeTargetX) && Math.Abs(nativeTargetX - assignment.TargetX) > 0.002f)
@@ -1165,7 +1165,7 @@ namespace BetterKingdom.Collectors
 
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[assignment.Side];
                 Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
-                if (wall == null || !wall.isIntact || wall.Pointer != assignment.WallPointer)
+                if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) != assignment.WallPointer)
                 {
                     _nativeDepthRedistributionPending = true;
                     continue;
@@ -1175,8 +1175,8 @@ namespace BetterKingdom.Collectors
                     TryGetRoleBounds(archer, LayerMask.NameToLayer("CollideWithGround"), ArcherBodyColliders,
                         0, out Bounds bodyBounds, out _) && bodyBounds.Intersects(wallBounds))
                     _nativeGuardWallOverlap++;
-                if (archer._guardDepth != 0 || archer._guardSide != assignment.Side ||
-                    Math.Abs(archer._guardRandomOffset - assignment.NormalizedRandomOffset) > 0.002f)
+                if (GameAccess.Read<int>(archer, "_guardDepth") != 0 || GameAccess.Read<Side>(archer, "_guardSide") != assignment.Side ||
+                    Math.Abs(GameAccess.Read<float>(archer, "_guardRandomOffset") - assignment.NormalizedRandomOffset) > 0.002f)
                     _nativeDepthRedistributionPending = true;
             }
 
@@ -1311,7 +1311,7 @@ namespace BetterKingdom.Collectors
             if (ArcherDefensePositionRules.HasArrived(actualX, state.AppliedTargetX, NativeArrivalTolerance())) _clusterConverged++;
             else
             {
-                Mover mover = archer._mover;
+                Mover mover = GameAccess.Read<Mover>(archer, "_mover");
                 if (mover != null && !mover.movingToGoal) _clusterSeparated++;
             }
             if (canShoot == true) _clusterCanShoot++;
@@ -1354,18 +1354,18 @@ namespace BetterKingdom.Collectors
                 Transform sourceTransform = archer.transform;
                 if (sourceTransform == null) return false;
                 Vector3 sourcePosition = sourceTransform.position;
-                Vector2 originOffset = attack._arrowOriginOffset;
+                Vector2 originOffset = GameAccess.Read<Vector2>(attack, "_arrowOriginOffset");
                 float direction = rightSide ? 1f : -1f;
                 Vector2 arrowOrigin = new Vector2(candidateRootX + direction * originOffset.x,
                     sourcePosition.y + originOffset.y);
-                float gravity = attack._arrowGravity;
+                float gravity = GameAccess.Read<float>(attack, "_arrowGravity");
                 if (!Finite(arrowOrigin.x) || !Finite(arrowOrigin.y) || !Finite(gravity) || gravity >= 0f)
                     return false;
 
                 // BestShot can return a high/fallback arc even when its low arc is blocked.
                 // Screen the returned force as native code does. ParabolaCast uses five
                 // segments and world gravity: clear is a sampled obstacle result, never a hit.
-                Vector2 force = attack.BestShot(target, arrowOrigin, gravity, false, false);
+                Vector2 force = GameAccess.Invoke<UnityEngine.Vector2>(attack, "BestShot", target, arrowOrigin, gravity, false, false);
                 if (!Finite(force.x) || !Finite(force.y) || force.x * direction <= 0.0001f) return false;
                 Collider2D targetCollider = target.GetComponentInChildren<Collider2D>();
                 if (targetCollider == null) return false;
@@ -1688,7 +1688,7 @@ namespace BetterKingdom.Collectors
             }
             float now = Time.unscaledTime;
             state.LastObservedAt = now;
-            if (Targets.TryGetValue(archerId, out TargetState target) && target.ArcherPointer == archer.Pointer)
+            if (Targets.TryGetValue(archerId, out TargetState target) && target.ArcherPointer == NativeObjectIdentity.Get(archer))
             {
                 state.GeometryValid = target.HasColliderGeometry;
                 state.AnchorAssigned = target.IsSharedPosition;
@@ -1703,8 +1703,8 @@ namespace BetterKingdom.Collectors
                 state.NextMoverSampleAt = now + 0.5f;
                 try
                 {
-                    Mover mover = archer == null ? null : archer._mover;
-                    if (mover != null && mover.Pointer != IntPtr.Zero)
+                    Mover mover = archer == null ? null : GameAccess.Read<Mover>(archer, "_mover");
+                    if (mover != null && NativeObjectIdentity.Get(mover) != IntPtr.Zero)
                     {
                         float moverGoalX = mover.GetGoal().x;
                         if (Finite(moverGoalX))
@@ -1774,7 +1774,7 @@ namespace BetterKingdom.Collectors
             {
                 int id = archer.GetInstanceID();
                 if (id != 0 && NativeGuardAssignments.TryGetValue(id, out NativeGuardAssignment assignment) &&
-                    assignment.ArcherPointer == archer.Pointer)
+                    assignment.ArcherPointer == NativeObjectIdentity.Get(archer))
                 {
                     if (assignment.Side == Side.Right) _nativeGuardRightFired++;
                     else _nativeGuardLeftFired++;
@@ -1782,7 +1782,7 @@ namespace BetterKingdom.Collectors
                     NativeGuardAssignments[id] = assignment;
                 }
                 if (id != 0 && TrackedArchers.TryGetValue(id, out Archer tracked) &&
-                    tracked != null && tracked.Pointer == archer.Pointer &&
+                    tracked != null && NativeObjectIdentity.Get(tracked) == NativeObjectIdentity.Get(archer) &&
                     Targets.TryGetValue(id, out TargetState state) &&
                     TryGetCurrentDefenseKingdom(archer, state, out Kingdom kingdom) &&
                     OwnsNativeWallDefense(archer, kingdom))
@@ -1865,7 +1865,7 @@ namespace BetterKingdom.Collectors
             if (archerId == 0 || archer == null) return;
             if (TrackedArchers.TryGetValue(archerId, out Archer existing))
             {
-                if (existing != null && existing.Pointer == archer.Pointer)
+                if (existing != null && NativeObjectIdentity.Get(existing) == NativeObjectIdentity.Get(archer))
                 {
                     RegisterTrackedMover(archerId, archer);
                     return;
@@ -1888,8 +1888,8 @@ namespace BetterKingdom.Collectors
                 MoverPointerByArcherId.Remove(archerId);
             }
 
-            Mover mover = archer == null ? null : archer._mover;
-            IntPtr moverPointer = mover == null ? IntPtr.Zero : mover.Pointer;
+            Mover mover = archer == null ? null : GameAccess.Read<Mover>(archer, "_mover");
+            IntPtr moverPointer = mover == null ? IntPtr.Zero : NativeObjectIdentity.Get(mover);
             if (moverPointer == IntPtr.Zero) return;
             ArcherByMoverPointer[moverPointer] = archerId;
             MoverPointerByArcherId[archerId] = moverPointer;
@@ -1898,7 +1898,7 @@ namespace BetterKingdom.Collectors
         private static void UntrackArcher(int archerId)
         {
             if (TrackedArchers.TryGetValue(archerId, out Archer previous) && previous != null)
-                ArcherBodyColliders.Remove(previous.Pointer);
+                ArcherBodyColliders.Remove(NativeObjectIdentity.Get(previous));
             TrackedArchers.Remove(archerId);
             Targets.Remove(archerId);
             if (MoverPointerByArcherId.TryGetValue(archerId, out IntPtr moverPointer))
@@ -1928,21 +1928,21 @@ namespace BetterKingdom.Collectors
         private static bool TryGetCurrentDefenseKingdom(Archer archer, TargetState state, out Kingdom kingdom)
         {
             kingdom = null;
-            if (archer == null || archer.Pointer != state.ArcherPointer || !archer.gameObject.activeInHierarchy ||
-                archer.isKnightSoldier || archer._knight != null || archer.inGuardSlot || archer._guardSlot != null ||
-                archer.ShouldPlayerControl() || !Managers.InstExists || Managers.IsP2Active ||
+            if (archer == null || NativeObjectIdentity.Get(archer) != state.ArcherPointer || !archer.gameObject.activeInHierarchy ||
+                archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot || GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null ||
+                GameAccess.Invoke<bool>(archer, "ShouldPlayerControl") || !Managers.InstExists || Managers.IsP2Active ||
                 !NetworkBigBoss.HasWorldAuth || Menu.IsMenuShown || Time.timeScale <= 0f) return false;
             Managers managers = Managers.Inst;
             Game game = managers == null ? null : managers.game;
             kingdom = managers == null ? null : managers.kingdom;
             if (game == null || !game.InPlayableState || game.currentLand != state.Island || kingdom == null ||
-                kingdom.Pointer != state.KingdomPointer || kingdom.Pointer != _kingdomPointer ||
-                kingdom._hasOverrideGuardPosition || state.GeometryRevision != _geometryRevision) return false;
+                NativeObjectIdentity.Get(kingdom) != state.KingdomPointer || NativeObjectIdentity.Get(kingdom) != _kingdomPointer ||
+                GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition") || state.GeometryRevision != _geometryRevision) return false;
             Side side = state.IsRightSide ? Side.Right : Side.Left;
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
             Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
-            return archer._guardSide == side && wall != null && wall.isIntact &&
-                wall.Pointer == state.WallPointer && state.HasColliderGeometry &&
+            return GameAccess.Read<Side>(archer, "_guardSide") == side && wall != null && wall.isIntact &&
+                NativeObjectIdentity.Get(wall) == state.WallPointer && state.HasColliderGeometry &&
                 kingdom.IsWithinIntactWalls(state.AppliedTargetX) &&
                 ArcherDefensePositionRules.IsColliderClear(state.AppliedTargetX, state.ColliderClearBoundaryX, state.IsRightSide);
         }
@@ -1959,7 +1959,7 @@ namespace BetterKingdom.Collectors
                     !TryReadNativeState(archer, out int nativeState)) return;
                 // ShouldGoToWall contains its own depth formula. Align arrival with the
                 // corrected goal; never call that predicate recursively from this postfix.
-                if (nativeState != Archer.GoToWall && (nativeState != Archer.Stand || kingdom.isSafe)) return;
+                if (nativeState != GameAccess.ReadConstant<int>(typeof(Archer), "GoToWall") && (nativeState != GameAccess.ReadConstant<int>(typeof(Archer), "Stand") || kingdom.isSafe)) return;
                 float x = archer.transform.position.x;
                 if (ArcherDefensePositionRules.HasArrived(x, state.AppliedTargetX, NativeArrivalTolerance()) &&
                     kingdom.IsWithinIntactWalls(x) &&
@@ -1975,16 +1975,16 @@ namespace BetterKingdom.Collectors
                 !Plugin.EnableIndependentArcherWallCorrection.Value || mover == null) return;
             try
             {
-                IntPtr moverPointer = mover.Pointer;
+                IntPtr moverPointer = NativeObjectIdentity.Get(mover);
                 if (moverPointer == IntPtr.Zero || !ArcherByMoverPointer.TryGetValue(moverPointer, out int archerId) ||
                     !TrackedArchers.TryGetValue(archerId, out Archer archer) || archer == null ||
                     !MoverPointerByArcherId.TryGetValue(archerId, out IntPtr expectedMoverPointer) ||
-                    expectedMoverPointer != moverPointer || archer.Pointer == IntPtr.Zero ||
-                    archer._mover == null || archer._mover.Pointer != moverPointer ||
+                    expectedMoverPointer != moverPointer || NativeObjectIdentity.Get(archer) == IntPtr.Zero ||
+                    GameAccess.Read<Mover>(archer, "_mover") == null || NativeObjectIdentity.Get(GameAccess.Read<Mover>(archer, "_mover")) != moverPointer ||
                     !Finite(requestedGoalX)) return;
 
                 bool hasState = Targets.TryGetValue(archerId, out TargetState state) &&
-                    state.ArcherPointer == archer.Pointer && state.KingdomPointer == _kingdomPointer &&
+                    state.ArcherPointer == NativeObjectIdentity.Get(archer) && state.KingdomPointer == _kingdomPointer &&
                     state.GeometryRevision == _geometryRevision;
                 if (Plugin.DiagnosticsRunSmartArchers)
                 {
@@ -2033,10 +2033,10 @@ namespace BetterKingdom.Collectors
             if (!Plugin.DiagnosticsRunSmartArchers || mover == null) return;
             try
             {
-                IntPtr moverPointer = mover.Pointer;
+                IntPtr moverPointer = NativeObjectIdentity.Get(mover);
                 if (moverPointer == IntPtr.Zero || !ArcherByMoverPointer.TryGetValue(moverPointer, out int archerId) ||
                     !TrackedArchers.TryGetValue(archerId, out Archer archer) || archer == null ||
-                    archer.Pointer == IntPtr.Zero || archer._mover == null || archer._mover.Pointer != moverPointer ||
+                    NativeObjectIdentity.Get(archer) == IntPtr.Zero || GameAccess.Read<Mover>(archer, "_mover") == null || NativeObjectIdentity.Get(GameAccess.Read<Mover>(archer, "_mover")) != moverPointer ||
                     !ArcherDiagnostics.TryGetValue(archerId, out ArcherDiagnosticState diagnostic)) return;
                 _diagnosticNativeMoverGoalWrites++;
                 float goalX = mover.GetGoal().x;
@@ -2075,7 +2075,7 @@ namespace BetterKingdom.Collectors
             TargetState state = new TargetState
             {
                 ArcherPointer = archerPointer,
-                KingdomPointer = kingdom.Pointer,
+                KingdomPointer = NativeObjectIdentity.Get(kingdom),
                 WallPointer = wallPointer,
                 Island = island,
                 GeometryRevision = _geometryRevision,
@@ -2129,19 +2129,19 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (archer.gameObject == null || !archer.gameObject.activeInHierarchy ||
-                    archer.isKnightSoldier || archer._knight != null || archer.inGuardSlot ||
-                    archer._guardSlot != null || !OwnsNativeWallDefense(archer, kingdom) || archer.ShouldPlayerControl()) return;
+                    archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot ||
+                    GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null || !OwnsNativeWallDefense(archer, kingdom) || GameAccess.Invoke<bool>(archer, "ShouldPlayerControl")) return;
 
                 float centerX = kingdom.CampfireWorldPosition;
                 float desiredX = state.AppliedTargetX;
                 if (!Finite(centerX) || !Finite(desiredX) || desiredX == centerX) return;
                 bool rightSide = desiredX > centerX;
                 Side side = rightSide ? Side.Right : Side.Left;
-                if (archer._guardSide != side) return;
+                if (GameAccess.Read<Side>(archer, "_guardSide") != side) return;
 
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
                 Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
-                if (wall == null || !wall.isIntact || wall.Pointer == IntPtr.Zero || wall.Pointer != state.WallPointer)
+                if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero || NativeObjectIdentity.Get(wall) != state.WallPointer)
                     return;
 
                 float wallX = wall.transform.position.x;
@@ -2153,7 +2153,7 @@ namespace BetterKingdom.Collectors
                     !(rightSide ? desiredX > wallBounds.min.x : desiredX < wallBounds.max.x);
                 if (!colliderClear) return;
 
-                Mover mover = archer._mover;
+                Mover mover = GameAccess.Read<Mover>(archer, "_mover");
                 if (mover == null) return;
                 float actualX = archer.transform.position.x;
                 float goalX = mover.GetGoal().x;
@@ -2207,7 +2207,7 @@ namespace BetterKingdom.Collectors
             float moverGoalX = float.NaN;
             try
             {
-                Mover mover = archer._mover;
+                Mover mover = GameAccess.Read<Mover>(archer, "_mover");
                 if (mover != null) moverGoalX = mover.GetGoal().x;
             }
             catch { }
@@ -2223,11 +2223,11 @@ namespace BetterKingdom.Collectors
                 if (wall != null)
                 {
                     wallX = wall.transform.position.x;
-                    Damageable damageable = wall._damageable;
+                    Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
                     if (damageable != null)
                     {
                         currentWallHitPoints = damageable.hitPoints;
-                        maximumWallHitPoints = wall.GetTotalMaxHitPoints();
+                        maximumWallHitPoints = GameAccess.Invoke<int>(wall, "GetTotalMaxHitPoints");
                         if (WallIntegrityRules.TryFormatHealth(currentWallHitPoints, maximumWallHitPoints,
                                 out wallHealthDisplay))
                             wallHealth = currentWallHitPoints.ToString(CultureInfo.InvariantCulture) + "/" +
@@ -2253,7 +2253,7 @@ namespace BetterKingdom.Collectors
                 "; wallHealthDisplay=" + wallHealthDisplay + "; colliderClear=" + colliderClear +
                 "; positionWithinIntactWalls=" + positionInside + "; nativeResultWithinIntactWalls=" + targetInside +
                 "; shootRange=" + F(archer.shootRange) + "; nativeCanShoot=" + nativeFiringEligibility +
-                "; KnightAssociated=" + (archer.isKnightSoldier || archer._knight != null) +
+                "; KnightAssociated=" + (archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null) +
                 "; inGuardSlot=" + archer.inGuardSlot + "; reason=" + reason;
 
             _pendingObservations++;
@@ -2279,9 +2279,9 @@ namespace BetterKingdom.Collectors
         {
             bounds = default;
             failureReason = "native physical collider layer unavailable";
-            if (owner == null || owner.Pointer == IntPtr.Zero || owner.gameObject == null || requiredLayer < 0)
+            if (owner == null || NativeObjectIdentity.Get(owner) == IntPtr.Zero || owner.gameObject == null || requiredLayer < 0)
                 return false;
-            IntPtr pointer = owner.Pointer;
+            IntPtr pointer = NativeObjectIdentity.Get(owner);
             int ownerId = owner.GetInstanceID();
             int sceneHandle = owner.gameObject.scene.handle;
             float now = Time.unscaledTime;
@@ -2308,7 +2308,7 @@ namespace BetterKingdom.Collectors
                 for (int i = 0; i < colliders.Length; i++)
                 {
                     Collider2D collider = colliders[i];
-                    if (collider == null || collider.Pointer == IntPtr.Zero || !collider.enabled || collider.isTrigger ||
+                    if (collider == null || NativeObjectIdentity.Get(collider) == IntPtr.Zero || !collider.enabled || collider.isTrigger ||
                         collider.gameObject == null || !collider.gameObject.activeInHierarchy ||
                         collider.gameObject.layer != requiredLayer || collider.gameObject.scene.handle != sceneHandle ||
                         !collider.transform.IsChildOf(ownerTransform)) continue;
@@ -2375,14 +2375,14 @@ namespace BetterKingdom.Collectors
             float now = Time.unscaledTime;
             if (now < state.NextGoalCorrectionAt || kingdom == null || archer == null) return;
             state.NextGoalCorrectionAt = now + 1f;
-            if (kingdom.isDaytime || archer.isKnightSoldier || archer._knight != null || archer.inGuardSlot ||
-                archer._guardSlot != null || !OwnsNativeWallDefense(archer, kingdom)) return;
+            if (kingdom.isDaytime || archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot ||
+                GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null || !OwnsNativeWallDefense(archer, kingdom)) return;
 
             try
             {
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
                 Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
-                if (wall == null || !wall.isIntact || wall.Pointer != expectedWallPointer) return;
+                if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) != expectedWallPointer) return;
 
                 float centerX = kingdom.CampfireWorldPosition;
                 bool rightSide = side == Side.Right;
@@ -2392,7 +2392,7 @@ namespace BetterKingdom.Collectors
                 // Do not interrupt legitimate daytime hunting or route a unit across the kingdom.
                 if (rightSide ? positionX <= centerX : positionX >= centerX) return;
 
-                Mover mover = archer._mover;
+                Mover mover = GameAccess.Read<Mover>(archer, "_mover");
                 if (mover == null) return;
                 float goalX = mover.GetGoal().x;
                 bool positionSafe = kingdom.IsWithinIntactWalls(positionX) &&
@@ -2470,7 +2470,7 @@ namespace BetterKingdom.Collectors
 
     // Legacy arrival override is intentionally disabled; corrected depth and offset
     // make the native predicate and native destination use the same state.
-    [HarmonyPatch(typeof(Archer), nameof(Archer.ShouldGoToWall))]
+    [HarmonyPatch(typeof(Archer), "ShouldGoToWall")]
     internal static class IndependentArcherWallArrivalPatch
     {
         private static bool Prepare() => false;
@@ -2482,7 +2482,7 @@ namespace BetterKingdom.Collectors
         private static bool Prepare() => false;
     }
 
-    [HarmonyPatch(typeof(Archer), nameof(Archer.FireArrow), typeof(int), typeof(bool))]
+    [HarmonyPatch(typeof(Archer), "FireArrow", typeof(int), typeof(bool))]
     internal static class IndependentArcherFireObservationPatch
     {
         private static bool Prepare()
@@ -2506,7 +2506,7 @@ namespace BetterKingdom.Collectors
         { IndependentArcherWallCorrection.NotifyWallGeometryChanged(); }
     }
 
-    [HarmonyPatch(typeof(Wall), nameof(Wall.HandleOnDeath), typeof(GameObject))]
+    [HarmonyPatch(typeof(Wall), "HandleOnDeath", typeof(GameObject))]
     internal static class IndependentArcherWallDestroyedPatch
     {
         private static bool Prepare()
@@ -2559,7 +2559,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix(RuntimePerformanceDiagnostics.Scope __state) { __state.Dispose(); }
     }
 
-    [HarmonyPatch(typeof(Archer), nameof(Archer.ShouldGoToWall))]
+    [HarmonyPatch(typeof(Archer), "ShouldGoToWall")]
     internal static class ArcherShouldGoToWallProfilerPatch
     {
         private static bool Prepare() => Plugin.EnablePerformanceDiagnostics != null && Plugin.EnablePerformanceDiagnostics.Value;

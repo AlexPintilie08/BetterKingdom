@@ -152,7 +152,7 @@ namespace BetterKingdom.Collectors
                     if (pendingWorkerId != 0 && worker != null && worker.GetInstanceID() == pendingWorkerId)
                         pendingWorker = worker;
                     if (!hasAvailableWorker && worker != null && worker.gameObject != null && worker.gameObject.activeInHierarchy &&
-                        worker._currentWork == null && worker._queuedWork == null && worker.IsAvailable())
+                        GameAccess.Read<Workable>(worker, "_currentWork") == null && GameAccess.Read<Workable>(worker, "_queuedWork") == null && worker.IsAvailable())
                         hasAvailableWorker = true;
                     if (pendingWorkerId == 0 && hasAvailableWorker) break;
                 }
@@ -168,8 +168,8 @@ namespace BetterKingdom.Collectors
                     return true;
                 }
 
-                Workable current = pendingWorker._currentWork;
-                Workable queued = pendingWorker._queuedWork;
+                Workable current = GameAccess.Read<Workable>(pendingWorker, "_currentWork");
+                Workable queued = GameAccess.Read<Workable>(pendingWorker, "_queuedWork");
                 if ((current != null && current.GetInstanceID() == _pendingWorkId) ||
                     (queued != null && queued.GetInstanceID() == _pendingWorkId))
                 {
@@ -223,8 +223,8 @@ namespace BetterKingdom.Collectors
                 if (repair)
                 {
                     Wall wall = (Wall)work;
-                    Damageable damageable = wall._damageable;
-                    int maximum = wall.GetTotalMaxHitPoints();
+                    Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
+                    int maximum = GameAccess.Invoke<int>(wall, "GetTotalMaxHitPoints");
                     if (damageable == null || maximum <= 0) continue;
                     damageRatio = 1f - SmartOverhaulRules.Clamp01((float)damageable.hitPoints / maximum);
                 }
@@ -264,7 +264,7 @@ namespace BetterKingdom.Collectors
             {
                 Worker worker = _workerSnapshot[i];
                 if (worker == null || worker.gameObject == null || !worker.gameObject.activeInHierarchy ||
-                    !worker.IsAvailable() || worker._currentWork != null || worker._queuedWork != null) continue;
+                    !worker.IsAvailable() || GameAccess.Read<Workable>(worker, "_currentWork") != null || GameAccess.Read<Workable>(worker, "_queuedWork") != null) continue;
                 float workerX = worker.transform.position.x;
                 if (!SmartOverhaulRules.TryChooseWork(RuleCandidates, workerX, maxDistance, out int workIndex)) continue;
                 SmartWorkCandidate rule = RuleCandidates[workIndex];
@@ -292,7 +292,7 @@ namespace BetterKingdom.Collectors
             Candidate chosenWork = Candidates[selectedWork];
             if (chosenWorker == null || chosenWork.Work == null || !chosenWork.Work.JobAvailable() ||
                 chosenWork.Work.CurrentActors == null || chosenWork.Work.CurrentActors.Count >= chosenWork.Rule.Capacity ||
-                !chosenWorker.IsAvailable() || chosenWorker._currentWork != null || chosenWorker._queuedWork != null) return;
+                !chosenWorker.IsAvailable() || GameAccess.Read<Workable>(chosenWorker, "_currentWork") != null || GameAccess.Read<Workable>(chosenWorker, "_queuedWork") != null) return;
 
             // One assignment is issued per interval and is not retried until the native Worker state confirms it.
             _pendingWorkerId = chosenWorker.GetInstanceID();
@@ -313,8 +313,8 @@ namespace BetterKingdom.Collectors
                 return;
             }
 
-            Workable current = chosenWorker._currentWork;
-            Workable queued = chosenWorker._queuedWork;
+            Workable current = GameAccess.Read<Workable>(chosenWorker, "_currentWork");
+            Workable queued = GameAccess.Read<Workable>(chosenWorker, "_queuedWork");
             if ((current != null && current.GetInstanceID() == chosenWork.InstanceId) ||
                 (queued != null && queued.GetInstanceID() == chosenWork.InstanceId))
                 ConfirmPendingAssignment(queued != null && current == null ? "queued" : "current");
@@ -340,12 +340,12 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (wall == null || wall.gameObject == null || !wall.gameObject.activeInHierarchy || !wall.isIntact) return;
-                Damageable damageable = wall._damageable;
+                Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
                 if (damageable == null) return;
                 int current = damageable.hitPoints;
-                int maximum = wall.GetTotalMaxHitPoints();
+                int maximum = GameAccess.Invoke<int>(wall, "GetTotalMaxHitPoints");
                 int wallId = wall.GetInstanceID();
-                IntPtr pointer = wall.Pointer;
+                IntPtr pointer = NativeObjectIdentity.Get(wall);
                 if (wallId == 0 || pointer == IntPtr.Zero || current < 0 || maximum <= 0 || current > maximum)
                 {
                     Plugin.LogSource?.LogWarning("SmartWorkers repair assignment confirmed, but wall HP monitoring is unavailable: wall=" + wallId + "; current=" + current + "; max=" + maximum + ".");
@@ -379,13 +379,13 @@ namespace BetterKingdom.Collectors
                 try
                 {
                     if (wall == null || wall.gameObject == null || !wall.gameObject.activeInHierarchy ||
-                        wall.Pointer != monitor.Pointer || !wall.isIntact)
+                        NativeObjectIdentity.Get(wall) != monitor.Pointer || !wall.isIntact)
                     {
                         Plugin.LogSource?.LogInfo("SmartWorkers wall repair monitor ended: wall=" + pair.Key + "; reason=destroyed, replaced, or inactive.");
                         RepairMonitorRemovals.Add(pair.Key);
                         continue;
                     }
-                    Damageable damageable = wall._damageable;
+                    Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
                     if (damageable == null)
                     {
                         Plugin.LogSource?.LogWarning("SmartWorkers wall repair monitor ended: wall=" + pair.Key + "; reason=Damageable unavailable.");
@@ -393,7 +393,7 @@ namespace BetterKingdom.Collectors
                         continue;
                     }
                     int current = damageable.hitPoints;
-                    int maximum = wall.GetTotalMaxHitPoints();
+                    int maximum = GameAccess.Invoke<int>(wall, "GetTotalMaxHitPoints");
                     WallHealthChange change = WallIntegrityRules.CompareHealth(
                         monitor.LastHitPoints, monitor.LastMaximumHitPoints, current, maximum);
                     if (change == WallHealthChange.Invalid)

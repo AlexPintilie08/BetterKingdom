@@ -213,7 +213,7 @@ namespace BetterKingdom.Collectors
                     return false;
                 }
 
-                int liveBalance = banker._stashedCoins;
+                int liveBalance = GameAccess.Read<int>(banker, "_stashedCoins");
                 if (liveBalance < 0)
                 {
                     reason = "negative-live-stash=" + liveBalance;

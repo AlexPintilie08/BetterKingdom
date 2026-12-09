@@ -8,7 +8,9 @@ namespace BetterKingdom.Collectors
     {
         private float _nextCheck;
 
+#if !BETTERKINGDOM_MACOS
         public PlayerBagCapacityRuntime(IntPtr ptr) : base(ptr) { }
+#endif
 
         private void Update()
         {

@@ -103,7 +103,7 @@ namespace BetterKingdom.Collectors
                 {
                     if (global.challenges == null || slot >= global.challenges.Count) return false;
                 }
-                else if (global.campaigns == null || slot >= global.campaigns.Count) return false;
+                else if (GameAccess.Read<System.Collections.Generic.List<CampaignSaveData>>(global, "campaigns") == null || slot >= GameAccess.Read<System.Collections.Generic.List<CampaignSaveData>>(global, "campaigns").Count) return false;
 
                 CampaignSaveData campaign = global.GetCurrentCampaign();
                 if (campaign == null || campaign.realStartDateTime <= 0) return false;

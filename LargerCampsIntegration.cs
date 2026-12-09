@@ -30,7 +30,7 @@ namespace BetterKingdom.Collectors
         }
     }
 
-    [HarmonyPatch(typeof(BeggarCamp), nameof(BeggarCamp.Awake))]
+    [HarmonyPatch(typeof(BeggarCamp), "Awake")]
     internal static class LargerCampsAwakePatch
     { [HarmonyPostfix] private static void Postfix(BeggarCamp __instance) { LargerCampsIntegration.Apply(__instance); } }
 }

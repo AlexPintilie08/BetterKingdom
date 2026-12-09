@@ -18,7 +18,9 @@ namespace BetterKingdom.Collectors
         private bool _hudWasEnabled;
         private bool _dayClockWasRequested;
 
+#if !BETTERKINGDOM_MACOS
         public BetterKingdomRuntime(IntPtr ptr) : base(ptr) { }
+#endif
 
         private void Update()
         {

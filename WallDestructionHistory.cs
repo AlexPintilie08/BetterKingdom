@@ -43,7 +43,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (wall == null || wall.gameObject == null || wall.isIntact) return;
-                Damageable damageable = wall._damageable;
+                Damageable damageable = GameAccess.Read<Damageable>(wall, "_damageable");
                 if (damageable == null || damageable.hitPoints != 0) return;
                 if (!TryGetContext(out Kingdom kingdom, out int island, out int kingdomId, out float center)) return;
                 EnsureContext(island, kingdomId);

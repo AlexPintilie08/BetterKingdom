@@ -75,11 +75,11 @@ namespace BetterKingdom.Collectors
             {
                 int id = knight.GetInstanceID();
                 if (id == 0 || !TunedKnights.Add(id)) return;
-                knight._maxArchers = Math.Max(1, Math.Min(20, Plugin.ArchersPerKnight.Value));
-                if (ArmyIntegrationRules.TryScaleDamage(knight._attackDamage, Plugin.KnightDamageMultiplier.Value, out int attack))
-                    knight._attackDamage = attack;
-                if (ArmyIntegrationRules.TryScaleDamage(knight._portalDamage, Plugin.KnightDamageMultiplier.Value, out int portal))
-                    knight._portalDamage = portal;
+                GameAccess.Write<int>(knight, "_maxArchers", Math.Max(1, Math.Min(20, Plugin.ArchersPerKnight.Value)));
+                if (ArmyIntegrationRules.TryScaleDamage(GameAccess.Read<int>(knight, "_attackDamage"), Plugin.KnightDamageMultiplier.Value, out int attack))
+                    GameAccess.Write<int>(knight, "_attackDamage", attack);
+                if (ArmyIntegrationRules.TryScaleDamage(GameAccess.Read<int>(knight, "_portalDamage"), Plugin.KnightDamageMultiplier.Value, out int portal))
+                    GameAccess.Write<int>(knight, "_portalDamage", portal);
             }
             catch (Exception ex) { WarnOnce("knight-init", "Knight tuning skipped safely: " + ex.GetType().Name); }
         }
@@ -93,8 +93,8 @@ namespace BetterKingdom.Collectors
             {
                 int id = knight.GetInstanceID();
                 int target = Math.Max(1, Math.Min(20, Plugin.ArchersPerKnight.Value));
-                if (id != 0 && TunedKnights.Contains(id) && knight._maxArchers != target)
-                    knight._maxArchers = target;
+                if (id != 0 && TunedKnights.Contains(id) && GameAccess.Read<int>(knight, "_maxArchers") != target)
+                    GameAccess.Write<int>(knight, "_maxArchers", target);
             }
             catch (Exception ex) { WarnOnce("knight-cap", "Knight archer-cap reconciliation skipped: " + ex.GetType().Name); }
             }
@@ -113,15 +113,15 @@ namespace BetterKingdom.Collectors
                     TunedArchers[id] = new ArcherBaseline
                     {
                         PerfectArrowProbability = archer.perfectArrowProbability,
-                        RegularForceError = archer._arrowAttack == null ? 0f : archer._arrowAttack._maxForceError,
-                        FireForceError = archer._fireArrowAttack == null ? 0f : archer._fireArrowAttack._maxForceError
+                        RegularForceError = GameAccess.Read<ArrowAttack>(archer, "_arrowAttack") == null ? 0f : GameAccess.Read<float>(GameAccess.Read<ArrowAttack>(archer, "_arrowAttack"), "_maxForceError"),
+                        FireForceError = GameAccess.Read<ArrowAttack>(archer, "_fireArrowAttack") == null ? 0f : GameAccess.Read<float>(GameAccess.Read<ArrowAttack>(archer, "_fireArrowAttack"), "_maxForceError")
                     };
                 if (armyEnabled || statuePrecisionEnabled) ApplyArcherPrecision(archer);
                 if (!armyEnabled) return;
-                ArrowAttack regular = archer._arrowAttack;
-                ArrowAttack fire = archer._fireArrowAttack;
-                if (regular != null) regular._maxForceError = NormalizeForceError(Plugin.MaxShotForceError.Value);
-                if (fire != null) fire._maxForceError = NormalizeForceError(Plugin.MaxShotForceError.Value);
+                ArrowAttack regular = GameAccess.Read<ArrowAttack>(archer, "_arrowAttack");
+                ArrowAttack fire = GameAccess.Read<ArrowAttack>(archer, "_fireArrowAttack");
+                if (regular != null) GameAccess.Write<float>(regular, "_maxForceError", NormalizeForceError(Plugin.MaxShotForceError.Value));
+                if (fire != null) GameAccess.Write<float>(fire, "_maxForceError", NormalizeForceError(Plugin.MaxShotForceError.Value));
             }
             catch (Exception ex) { WarnOnce("archer-init", "Archer tuning skipped safely: " + ex.GetType().Name); }
         }
@@ -194,8 +194,8 @@ namespace BetterKingdom.Collectors
                             Archer archer = archers[i];
                             if (archer == null || !TunedArchers.TryGetValue(archer.GetInstanceID(), out ArcherBaseline baseline)) continue;
                             archer.perfectArrowProbability = baseline.PerfectArrowProbability;
-                            if (archer._arrowAttack != null) archer._arrowAttack._maxForceError = baseline.RegularForceError;
-                            if (archer._fireArrowAttack != null) archer._fireArrowAttack._maxForceError = baseline.FireForceError;
+                            if (GameAccess.Read<ArrowAttack>(archer, "_arrowAttack") != null) GameAccess.Write<float>(GameAccess.Read<ArrowAttack>(archer, "_arrowAttack"), "_maxForceError", baseline.RegularForceError);
+                            if (GameAccess.Read<ArrowAttack>(archer, "_fireArrowAttack") != null) GameAccess.Write<float>(GameAccess.Read<ArrowAttack>(archer, "_fireArrowAttack"), "_maxForceError", baseline.FireForceError);
                         }
                     }
                 }
@@ -217,11 +217,11 @@ namespace BetterKingdom.Collectors
         { if (LoggedWarnings.Add(key)) Plugin.LogSource?.LogWarning(message); }
     }
 
-    [HarmonyPatch(typeof(Knight), nameof(Knight.Awake))]
+    [HarmonyPatch(typeof(Knight), "Awake")]
     internal static class ArmyKnightAwakePatch
     { [HarmonyPostfix] private static void Postfix(Knight __instance) { ArmyTuning.TuneKnight(__instance); } }
 
-    [HarmonyPatch(typeof(Knight), nameof(Knight.OnDestroy))]
+    [HarmonyPatch(typeof(Knight), "OnDestroy")]
     internal static class ArmyKnightDestroyPatch
     {
         [HarmonyPostfix]
@@ -231,15 +231,15 @@ namespace BetterKingdom.Collectors
         }
     }
 
-    [HarmonyPatch(typeof(Knight), nameof(Knight.Update))]
+    [HarmonyPatch(typeof(Knight), "Update")]
     internal static class ArmyKnightCapReassertPatch
     { [HarmonyPrefix] private static void Prefix(Knight __instance) { ArmyTuning.ReassertKnightCap(__instance); } }
 
-    [HarmonyPatch(typeof(Archer), nameof(Archer.Awake))]
+    [HarmonyPatch(typeof(Archer), "Awake")]
     internal static class ArmyArcherAwakePatch
     { [HarmonyPostfix] private static void Postfix(Archer __instance) { ArmyTuning.TuneArcher(__instance); } }
 
-    [HarmonyPatch(typeof(Archer), nameof(Archer.OnDestroy))]
+    [HarmonyPatch(typeof(Archer), "OnDestroy")]
     internal static class ArmyArcherDestroyPatch
     {
         [HarmonyPostfix]
@@ -251,7 +251,7 @@ namespace BetterKingdom.Collectors
         }
     }
 
-    [HarmonyPatch(typeof(Arrow), nameof(Arrow.TryDamage))]
+    [HarmonyPatch(typeof(Arrow), "TryDamage")]
     internal static class ArmyArrowDamagePatch
     {
         [HarmonyPrefix]

@@ -167,7 +167,7 @@ namespace BetterKingdom.Collectors
             {
                 int id = farmer.GetInstanceID();
                 if (id == 0) return;
-                IntPtr pointer = farmer.Pointer;
+                IntPtr pointer = NativeObjectIdentity.Get(farmer);
                 bool hasBaseline = FarmerBaselines.TryGetValue(id, out NativeFloatBaseline baseline) &&
                     baseline.NativePointer == pointer;
                 if (!FarmerEnabled && !hasBaseline)
@@ -177,7 +177,7 @@ namespace BetterKingdom.Collectors
                 }
                 if (!hasBaseline)
                 {
-                    float value = farmer._farmTime;
+                    float value = GameAccess.Read<float>(farmer, "_farmTime");
                     if (!FinitePositive(value)) return;
                     baseline = new NativeFloatBaseline { Value = value, NativePointer = pointer };
                     FarmerBaselines[id] = baseline;
@@ -186,7 +186,7 @@ namespace BetterKingdom.Collectors
                 if (FarmerEnabled && StatueBlessingResolver.IsActive(Statue.Deity.Farmer))
                     StatueEnhancementRules.TryApplyWorkTimeBonus(baseline.Value,
                         Plugin.FarmerHarvestTimeMultiplier.Value, out result);
-                if (!Mathf.Approximately(farmer._farmTime, result)) farmer._farmTime = result;
+                if (!Mathf.Approximately(GameAccess.Read<float>(farmer, "_farmTime"), result)) GameAccess.Write<float>(farmer, "_farmTime", result);
             }
             catch (Exception ex) { LogOnce("farmer", "Farmer statue enhancement skipped safely: " + ex.GetType().Name + "."); }
         }
@@ -196,7 +196,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (farmer != null && FarmerBaselines.TryGetValue(farmer.GetInstanceID(), out NativeFloatBaseline baseline) &&
-                    baseline.NativePointer == farmer.Pointer) FarmerBaselines.Remove(farmer.GetInstanceID());
+                    baseline.NativePointer == NativeObjectIdentity.Get(farmer)) FarmerBaselines.Remove(farmer.GetInstanceID());
             }
             catch { }
         }
@@ -208,8 +208,8 @@ namespace BetterKingdom.Collectors
             {
                 int id = worker.GetInstanceID();
                 if (id == 0) return;
-                IntPtr pointer = worker.Pointer;
-                Workable current = worker._currentWork;
+                IntPtr pointer = NativeObjectIdentity.Get(worker);
+                Workable current = GameAccess.Read<Workable>(worker, "_currentWork");
                 bool repairBonusEnabled = Enabled && Plugin.EnableBuilderRepairSpeed != null && Plugin.EnableBuilderRepairSpeed.Value;
                 bool repairingWall = current is Wall && repairBonusEnabled && StatueBlessingResolver.IsActive(Statue.Deity.Worker);
                 bool hasBaseline = WorkerWorkBaselines.TryGetValue(id, out NativeFloatBaseline baseline) &&
@@ -238,7 +238,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (worker != null && WorkerWorkBaselines.TryGetValue(worker.GetInstanceID(), out NativeFloatBaseline baseline) &&
-                    baseline.NativePointer == worker.Pointer) WorkerWorkBaselines.Remove(worker.GetInstanceID());
+                    baseline.NativePointer == NativeObjectIdentity.Get(worker)) WorkerWorkBaselines.Remove(worker.GetInstanceID());
             }
             catch { }
         }
@@ -331,7 +331,7 @@ namespace BetterKingdom.Collectors
                             {
                                 Farmer farmer = array[i];
                                 if (farmer != null && FarmerBaselines.TryGetValue(farmer.GetInstanceID(), out NativeFloatBaseline baseline) &&
-                                    baseline.NativePointer == farmer.Pointer) farmer._farmTime = baseline.Value;
+                                    baseline.NativePointer == NativeObjectIdentity.Get(farmer)) GameAccess.Write<float>(farmer, "_farmTime", baseline.Value);
                             }
                         }
                         var workers = kingdom.Workers;
@@ -343,7 +343,7 @@ namespace BetterKingdom.Collectors
                             {
                                 Worker worker = array[i];
                                 if (worker != null && WorkerWorkBaselines.TryGetValue(worker.GetInstanceID(), out NativeFloatBaseline baseline) &&
-                                    baseline.NativePointer == worker.Pointer) worker.workTime = baseline.Value;
+                                    baseline.NativePointer == NativeObjectIdentity.Get(worker)) worker.workTime = baseline.Value;
                             }
                         }
                     }
@@ -394,7 +394,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix() { StatueEnhancements.ReconcileAfterBlessingChange(); }
     }
 
-    [HarmonyPatch(typeof(Farmer), nameof(Farmer.Awake))]
+    [HarmonyPatch(typeof(Farmer), "Awake")]
     internal static class EnhancedStatueFarmerAwakePatch
     {
         private static bool Prepare()
@@ -405,7 +405,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix(Farmer __instance) { StatueEnhancements.ApplyFarmer(__instance); }
     }
 
-    [HarmonyPatch(typeof(Farmer), nameof(Farmer.OnDestroy))]
+    [HarmonyPatch(typeof(Farmer), "OnDestroy")]
     internal static class EnhancedStatueFarmerDestroyPatch
     {
         private static bool Prepare()
@@ -427,7 +427,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix(Worker __instance) { StatueEnhancements.ApplyWorker(__instance); }
     }
 
-    [HarmonyPatch(typeof(Worker), nameof(Worker.ResetWorkState), typeof(bool))]
+    [HarmonyPatch(typeof(Worker), "ResetWorkState", typeof(bool))]
     internal static class EnhancedStatueWorkerResetPatch
     {
         private static bool Prepare()
@@ -438,7 +438,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix(Worker __instance) { StatueEnhancements.ApplyWorker(__instance); }
     }
 
-    [HarmonyPatch(typeof(Worker), nameof(Worker.OnDestroy))]
+    [HarmonyPatch(typeof(Worker), "OnDestroy")]
     internal static class EnhancedStatueWorkerDestroyPatch
     {
         private static bool Prepare()
@@ -449,7 +449,7 @@ namespace BetterKingdom.Collectors
         private static void Postfix(Worker __instance) { StatueEnhancements.ForgetWorker(__instance); }
     }
 
-    [HarmonyPatch(typeof(Wall), nameof(Wall.GetTotalMaxHitPoints))]
+    [HarmonyPatch(typeof(Wall), "GetTotalMaxHitPoints")]
     internal static class EnhancedStatueWallHitPointsPatch
     {
         private static bool Prepare()

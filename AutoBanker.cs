@@ -43,7 +43,9 @@ namespace BetterKingdom.Collectors
             internal string CallbackError;
         }
 
+#if !BETTERKINGDOM_MACOS
         public AutoBankerRuntime(IntPtr ptr) : base(ptr) { }
+#endif
 
         private void Update()
         {
@@ -808,7 +810,7 @@ namespace BetterKingdom.Collectors
 
                     component = "PayableShop._workableBuilding";
                     method = "UnderConstruction";
-                    if (shop._workableBuilding != null && shop._workableBuilding.UnderConstruction)
+                    if (GameAccess.Read<WorkableBuilding>(shop, "_workableBuilding") != null && GameAccess.Read<WorkableBuilding>(shop, "_workableBuilding").UnderConstruction)
                     {
                         reason = "SHOP_UNDER_CONSTRUCTION: component=PayableShop; method=UnderConstruction; phase=shop-selection; instanceId=" + instanceId;
                         return false;
@@ -899,8 +901,8 @@ namespace BetterKingdom.Collectors
                 preflightMethod = "isActiveAndEnabled/gameObject/_stashedCoins";
                 if (banker == null || !banker.isActiveAndEnabled || banker.gameObject == null || !banker.gameObject.activeInHierarchy)
                 { Block("BANK_BALANCE_UNAVAILABLE", "resolved live Banker component became inactive before transaction start"); return; }
-                if (banker._stashedCoins != bankBefore)
-                { Block("BANK_BALANCE_CHANGED", "live bank changed between preflight and transaction; expected=" + bankBefore + "; actual=" + banker._stashedCoins); return; }
+                if (GameAccess.Read<int>(banker, "_stashedCoins") != bankBefore)
+                { Block("BANK_BALANCE_CHANGED", "live bank changed between preflight and transaction; expected=" + bankBefore + "; actual=" + GameAccess.Read<int>(banker, "_stashedCoins")); return; }
                 preflightComponent = "PayableShop";
                 preflightMethod = "isActiveAndEnabled/gameObject/scene/GetInstanceID";
                 if (shop == null || shop.gameObject == null)
@@ -1004,7 +1006,11 @@ namespace BetterKingdom.Collectors
 
             bool paymentCallIssued = false;
             bool callbackAttached = false;
+#if BETTERKINGDOM_MACOS
+            Action<Droppable> nativeHandler = null;
+#else
             Il2CppSystem.Action<Droppable> nativeHandler = null;
+#endif
             Action<Droppable> managedHandler = null;
             PurchaseObservation observation = new PurchaseObservation();
             _activePurchaseObservation = observation;
@@ -1017,10 +1023,10 @@ namespace BetterKingdom.Collectors
                 paymentComponent = "Banker";
                 paymentMethod = "_stashedCoins setter/readback";
                 paymentPhase = "bank-debit";
-                banker._stashedCoins = bankAfter;
-                if (banker._stashedCoins != bankAfter)
+                GameAccess.Write<int>(banker, "_stashedCoins", bankAfter);
+                if (GameAccess.Read<int>(banker, "_stashedCoins") != bankAfter)
                     throw new InvalidOperationException("Banker balance setter did not retain the reserved debit");
-                Smoke("SMOKE-020", "PASS", "Bank debit written and read back; Bank=" + bankBefore + "->" + banker._stashedCoins +
+                Smoke("SMOKE-020", "PASS", "Bank debit written and read back; Bank=" + bankBefore + "->" + GameAccess.Read<int>(banker, "_stashedCoins") +
                     "; amount=" + price + ".", _activeTransactionId, true);
 
                 paymentComponent = "Wallet";
@@ -1062,13 +1068,21 @@ namespace BetterKingdom.Collectors
                 paymentMethod = "ConvertDelegate<Action<Droppable>>";
                 paymentPhase = "purchase-observer-setup";
                 managedHandler = (Action<Droppable>)OnNativePurchaseItemBought;
+#if BETTERKINGDOM_MACOS
+                nativeHandler = managedHandler;
+#else
                 nativeHandler = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<Droppable>>(managedHandler);
+#endif
                 if (nativeHandler == null)
                     throw new InvalidOperationException("native OnItemBought observer conversion returned null");
                 paymentComponent = "PayableShop";
                 paymentMethod = "add_OnItemBought";
                 paymentPhase = "purchase-observer-setup";
+#if BETTERKINGDOM_MACOS
+                shop.OnItemBought += nativeHandler;
+#else
                 shop.add_OnItemBought(nativeHandler);
+#endif
                 callbackAttached = true;
 
                 // This is the sequence present in InstantBuy IL: set interactingPlayer,
@@ -1101,8 +1115,8 @@ namespace BetterKingdom.Collectors
                 paymentComponent = "Banker";
                 paymentMethod = "_stashedCoins readback";
                 paymentPhase = "post-Pay-reconciliation";
-                bool bankDebitedExactly = banker._stashedCoins == bankAfter;
-                Smoke("SMOKE-020", bankDebitedExactly ? "PASS" : "FAIL", "Post-Pay Banker balance=" + banker._stashedCoins +
+                bool bankDebitedExactly = GameAccess.Read<int>(banker, "_stashedCoins") == bankAfter;
+                Smoke("SMOKE-020", bankDebitedExactly ? "PASS" : "FAIL", "Post-Pay Banker balance=" + GameAccess.Read<int>(banker, "_stashedCoins") +
                     "; expected reserved balance=" + bankAfter + "; original=" + bankBefore + "; price=" + price + ".", _activeTransactionId, true);
                 int createdToolCount = -1;
                 int associatedDroppablesAfter = -1;
@@ -1138,10 +1152,10 @@ namespace BetterKingdom.Collectors
                     outstandingToolsBefore, createdToolCount, associatedDroppablesBefore, associatedDroppablesAfter,
                     GetItemInstanceId(observation.Item), bankDebitedExactly, walletRestored))
                 {
-                    SetSummary("Bank", banker._stashedCoins);
+                    SetSummary("Bank", GameAccess.Read<int>(banker, "_stashedCoins"));
                     SetSummary("PlayerWallet", "Coins=" + wallet.Coins + "; Gems=" + wallet.Gems +
                         "; Total=" + wallet.TotalCurrency + "; Capacity=" + wallet.TotalCapacity);
-                    CommitConfirmedPurchase(price, day, pendingLedger, banker._stashedCoins, wallet.Coins,
+                    CommitConfirmedPurchase(price, day, pendingLedger, GameAccess.Read<int>(banker, "_stashedCoins"), wallet.Coins,
                         wallet.Gems, wallet.TotalCurrency, shopType, selectedShopInstanceId, transactionTime,
                         outstandingToolsBefore, createdToolCount, associatedDroppablesBefore,
                         associatedDroppablesAfter, eligiblePeasants, reserve, onePurchaseTestMode);
@@ -1196,7 +1210,11 @@ namespace BetterKingdom.Collectors
             {
                 if (callbackAttached)
                 {
+#if BETTERKINGDOM_MACOS
+                    try { shop.OnItemBought -= nativeHandler; }
+#else
                     try { shop.remove_OnItemBought(nativeHandler); }
+#endif
                     catch (Exception ex) { LogWarning("one-shot OnItemBought observer cleanup failed: " + ex.GetType().Name); }
                 }
                 _activePurchaseObservation = null;
@@ -1519,11 +1537,11 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                int current = banker._stashedCoins;
+                int current = GameAccess.Read<int>(banker, "_stashedCoins");
                 if (current == bankBefore) return true;
                 if (current != bankAfter) return false;
-                banker._stashedCoins = bankBefore;
-                return banker._stashedCoins == bankBefore;
+                GameAccess.Write<int>(banker, "_stashedCoins", bankBefore);
+                return GameAccess.Read<int>(banker, "_stashedCoins") == bankBefore;
             }
             catch { return false; }
         }
@@ -1757,14 +1775,22 @@ namespace BetterKingdom.Collectors
             { SmokeError("component=Farmland; method=Farmlands.CopyTo/TryCountUsableFarmPlots; phase=farm-capacity; count remains UNKNOWN", ex, null); plots = 0; return false; }
         }
 
+#if BETTERKINGDOM_MACOS
+        private static bool TryCount(System.Collections.Generic.ICollection<Farmer> collection, out int count)
+#else
         private static bool TryCount(Il2CppSystem.Collections.Generic.ICollection<Farmer> collection, out int count)
+#endif
         {
             count = 0;
             try { if (collection == null) return false; count = Math.Max(0, collection.Count); return true; }
             catch (Exception ex) { SmokeError("Farmer count failed; count remains UNKNOWN", ex, null); return false; }
         }
 
+#if BETTERKINGDOM_MACOS
+        private static bool TryCount(System.Collections.Generic.ICollection<Worker> collection, out int count)
+#else
         private static bool TryCount(Il2CppSystem.Collections.Generic.ICollection<Worker> collection, out int count)
+#endif
         {
             count = 0;
             try { if (collection == null) return false; count = Math.Max(0, collection.Count); return true; }

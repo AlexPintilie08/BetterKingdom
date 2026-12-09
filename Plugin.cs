@@ -66,6 +66,11 @@ namespace BetterKingdom.Collectors
         private static bool DiagnosticEnabled(ConfigEntry<bool> entry)
         { return entry == null || entry.Value; }
 
+#if BETTERKINGDOM_MACOS
+        private void Awake() { Load(); }
+        private void OnDestroy() { Unload(); }
+#endif
+
         public override void Load()
         {
             LogSource = Log;
