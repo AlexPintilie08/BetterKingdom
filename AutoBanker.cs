@@ -633,10 +633,13 @@ namespace BetterKingdom.Collectors
                 farmerDeficit, workerDeficit, archerDeficit, bankCoins, budget,
                 plan.Kind, plannedPurchases);
 
-            ExecutePurchaseTransaction(banker, wallet, player, shop, shopType, selectedShopInstanceId,
-                selectedShopSceneHandle, price, bankCoins, reserve, budget,
-                day, spentToday, outstandingTools, associatedDroppables, eligiblePeasants, onePurchaseTestMode,
-                game, director, island);
+            using (AutoDeposit.Suspend())
+            {
+                ExecutePurchaseTransaction(banker, wallet, player, shop, shopType, selectedShopInstanceId,
+                    selectedShopSceneHandle, price, bankCoins, reserve, budget,
+                    day, spentToday, outstandingTools, associatedDroppables, eligiblePeasants, onePurchaseTestMode,
+                    game, director, island);
+            }
         }
 
         private bool TryLoadLedger(int island, int day, out int spentToday)

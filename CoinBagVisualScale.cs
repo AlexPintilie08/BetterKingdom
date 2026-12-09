@@ -21,16 +21,20 @@ namespace BetterKingdom.Collectors
         [HarmonyPrefix]
         private static void BeforeCurrencyBagInit(CurrencyBag __instance)
         {
-            if (Plugin.EnableExtendedPlayerBag == null || !Plugin.EnableExtendedPlayerBag.Value) return;
+            bool extendedBagEnabled = Plugin.EnableExtendedPlayerBag != null && Plugin.EnableExtendedPlayerBag.Value;
+            bool autoDepositEnabled = Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value;
+            if (!extendedBagEnabled && !autoDepositEnabled) return;
 
-            int capacity = Plugin.PlayerBagCapacityValue == null
-                ? PlayerBagCapacityRules.DefaultCapacity
-                : PlayerBagCapacityRules.NormalizeTarget(Plugin.PlayerBagCapacityValue.Value);
+            int capacity = autoDepositEnabled
+                ? AutoDepositRules.DefaultWalletCoinLimit
+                : Plugin.PlayerBagCapacityValue == null
+                    ? PlayerBagCapacityRules.DefaultCapacity
+                    : PlayerBagCapacityRules.NormalizeTarget(Plugin.PlayerBagCapacityValue.Value);
             float targetScale;
             if (!CoinBagScaleRules.TryGetScale(capacity, out targetScale))
             {
                 Report("unsupported-capacity-" + capacity, true,
-                    "Native coin purse scaling is calibrated for Wallet.TotalCapacity=10000; configured capacity=" + capacity + ", so native coin visuals are retained.");
+                    "Native coin purse scaling is calibrated for the 500-coin wallet or legacy 10,000 technical capacity; configured target=" + capacity + ", so native coin visuals are retained.");
                 return;
             }
 
@@ -101,7 +105,7 @@ namespace BetterKingdom.Collectors
                 int gemBiomeId = gemBiomePrefab == null || gemBiomePrefab.transform == null ? 0 : gemBiomePrefab.transform.GetInstanceID();
                 string key = "applied-" + baseId + "-" + biomeId;
                 Report(key, false,
-                    "Native CurrencyBag coin visuals calibrated before Init: base prefab=" + baseId +
+                    "Native CurrencyBag coin visuals calibrated before Init for " + (autoDepositEnabled ? "the 500-coin economic limit" : "technical capacity " + capacity) + ": base prefab=" + baseId +
                     ", active biome prefab=" + (biomeId == 0 ? "none" : biomeId.ToString()) +
                     ", isolated Gems prefab=" + gemBaseId + "/" + (gemBiomeId == 0 ? "none" : gemBiomeId.ToString()) +
                     ", target scale=" + targetScale.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture) +

@@ -4,10 +4,10 @@
     <TargetFramework Condition="'$(BetterKingdomPlatform)' == 'macOS'">netstandard2.1</TargetFramework>
     <AssemblyName>BetterKingdom</AssemblyName>
     <RootNamespace>BetterKingdom.Collectors</RootNamespace>
-    <Version>1.9.63</Version>
-    <AssemblyVersion>1.9.63.0</AssemblyVersion>
-    <FileVersion>1.9.63.0</FileVersion>
-    <InformationalVersion>1.9.63</InformationalVersion>
+    <Version>2.0.0-alpha.1</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <InformationalVersion>2.0.0-alpha.1</InformationalVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
@@ -26,6 +26,8 @@
     <Compile Include="BetterKingdomRuntime.cs" />
     <Compile Include="RuntimePerformanceDiagnostics.cs" />
     <Compile Include="PlayerBagCapacity.cs" />
+    <Compile Include="AutoDeposit.cs" />
+    <Compile Include="AutoDepositRules.cs" />
     <Compile Include="CoinBagScaleRules.cs" />
     <Compile Include="CoinBagVisualScale.cs" />
     <Compile Include="AutoBankerPersistence.cs" />

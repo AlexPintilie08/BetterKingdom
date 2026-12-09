@@ -16,7 +16,14 @@ namespace BetterKingdom.Collectors
         {
             if (Time.unscaledTime < _nextCheck) return;
             _nextCheck = Time.unscaledTime + 1f;
-            try { PlayerBagCapacity.Tick(); }
+            try
+            {
+                if (Plugin.EnableExtendedPlayerBag != null && Plugin.EnableExtendedPlayerBag.Value)
+                    PlayerBagCapacity.Tick();
+                else
+                    PlayerBagCapacity.RestoreAll();
+                AutoDeposit.Tick();
+            }
             catch (Exception ex)
             {
                 PlayerBagCapacity.ReportFailure("wallet capacity update skipped: " + ex.GetType().Name);

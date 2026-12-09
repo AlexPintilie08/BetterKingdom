@@ -17,6 +17,7 @@
     <Compile Include="..\VillageHudTextRules.cs" Link="VillageHudTextRules.cs" />
     <Compile Include="..\WallHistoryRules.cs" Link="WallHistoryRules.cs" />
     <Compile Include="..\PlayerBagCapacityRules.cs" Link="PlayerBagCapacityRules.cs" />
+    <Compile Include="..\AutoDepositRules.cs" Link="AutoDepositRules.cs" />
     <Compile Include="..\FrameSpikeRules.cs" Link="FrameSpikeRules.cs" />
     <Compile Include="..\LegacyModSettings.cs" Link="LegacyModSettings.cs" />
     <Compile Include="..\DayClockRules.cs" Link="DayClockRules.cs" />

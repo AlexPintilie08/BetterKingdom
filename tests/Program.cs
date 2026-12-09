@@ -12,6 +12,8 @@ internal static class Program
         try
         {
             BudgetRules();
+            AutoDepositTransferRules();
+            AutoDepositIntegrationSafety();
             AutoBankerPlanningRules();
             AutoBankerIl2CppSourceSafety();
             LowOverheadRefactorSourceSafety();
@@ -860,6 +862,50 @@ internal static class Program
         Equal(50, CollectorRules.BankBudgetAvailable(300, 200, 50, 0, 0, 6), "daily limit caps surplus");
         Equal(5, CollectorRules.BankBudgetAvailable(300, 200, 50, 45, 5, 6), "remaining daily budget is five coins");
         Equal(0, CollectorRules.BankBudgetAvailable(300, 200, 50, 0, 6, 6), "six purchases exhaust the daily count");
+    }
+
+    private static void AutoDepositTransferRules()
+    {
+        True(AutoDepositRules.TryPlan(725, 23, 748, 200, true, true, false, 500,
+            out int amount, out int bankAfter), "surplus over the wallet limit produces a valid deposit plan");
+        Equal(225, amount, "AutoDeposit moves only coins above 500");
+        Equal(425, bankAfter, "AutoDeposit credits the native bank by the exact surplus");
+        True(AutoDepositRules.IsExactConservedTransfer(725, 23, 748, 200,
+            500, 23, 523, 425, amount), "wallet plus bank coins are conserved and gems remain unchanged");
+        True(!AutoDepositRules.IsExactConservedTransfer(725, 23, 748, 200,
+            500, 22, 522, 425, amount), "the transfer rejects any change to the gem balance");
+
+        True(AutoDepositRules.TryPlan(725, 23, 748, -1, false, true, false, 500,
+            out int unavailableAmount, out _), "missing Banker is a safe no-op");
+        Equal(0, unavailableAmount, "missing Banker leaves the wallet surplus in place");
+        True(AutoDepositRules.TryPlan(725, 23, 748, 200, true, true, true, 500,
+            out int suspendedAmount, out _), "AutoDeposit is suspended during a native purchase");
+        Equal(0, suspendedAmount, "a suspended deposit does not consume player coins");
+        True(AutoDepositRules.TryPlan(500, 23, 523, 200, true, true, false, 500,
+            out int atLimitAmount, out _), "exactly 500 wallet coins is not over the limit");
+        Equal(0, atLimitAmount, "wallet remains at the requested 500 coin limit");
+        True(!AutoDepositRules.TryPlan(560, 23, 583, int.MaxValue - 50, true, true, false, 500,
+            out _, out _), "bank overflow rejects the transfer before balances are changed");
+    }
+
+    private static void AutoDepositIntegrationSafety()
+    {
+        string projectRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        string deposit = File.ReadAllText(Path.Combine(projectRoot, "AutoDeposit.cs"));
+        string banker = File.ReadAllText(Path.Combine(projectRoot, "AutoBanker.cs"));
+        True(deposit.Contains("nameof(Wallet.SetCurrency)", StringComparison.Ordinal) &&
+            deposit.Contains("nameof(Wallet.FastSetCurrency)", StringComparison.Ordinal),
+            "AutoDeposit observes both native Wallet currency mutation paths");
+        True(deposit.Contains("BankBalanceResolver.TryResolveLiveBanker", StringComparison.Ordinal) &&
+            deposit.Contains("GameAccess.Write<int>(banker, \"_stashedCoins\", bankAfter)", StringComparison.Ordinal) &&
+            deposit.Contains("castle.SetStash(balance)", StringComparison.Ordinal) &&
+            deposit.Contains("Stat.CoinsInBank", StringComparison.Ordinal),
+            "AutoDeposit writes only to the uniquely resolved native Banker and refreshes native bank state");
+        True(deposit.Contains("IsExactConservedTransfer", StringComparison.Ordinal) &&
+            deposit.Contains("RestoreBalances(wallet, banker", StringComparison.Ordinal),
+            "AutoDeposit verifies the exact wallet/bank delta and attempts an exact rollback");
+        True(banker.Contains("using (AutoDeposit.Suspend())", StringComparison.Ordinal),
+            "AutoDeposit is suspended around every serial AutoBanker native payment transaction");
     }
 
     private static void AutoBankerPlanningRules()
@@ -1931,6 +1977,9 @@ internal static class Program
         float tenKScale;
         True(CoinBagScaleRules.TryGetScale(10000, out tenKScale), "10K coin-bag visual scale is supported");
         True(Math.Abs(tenKScale - 0.0668f) < 0.00001f, "10K scale follows the square-root area ratio from the verified 100K scale");
+        True(CoinBagScaleRules.TryGetScale(500, out float fiveHundredScale), "500-coin economic wallet visual scale is supported");
+        True(Math.Abs(fiveHundredScale / tenKScale - Math.Sqrt(20d)) < 0.0001d && fiveHundredScale < 1f,
+            "500-coin scale preserves the existing area model while keeping coins physically reduced");
         True(!CoinBagScaleRules.TryGetScale(9999, out _), "unverified capacity targets keep native coin visuals unchanged");
         True(coinVisual.Contains("[HarmonyPatch(typeof(CurrencyBag), nameof(CurrencyBag.Init))]", StringComparison.Ordinal) &&
             coinVisual.Contains("TryGetData(CurrencyType.Coins", StringComparison.Ordinal) &&

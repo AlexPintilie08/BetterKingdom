@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "1.9.63")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.0.0-alpha.1")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -21,7 +21,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> VillageHudDetailedMode;
         internal static ConfigEntry<bool> AutoBankerEnabled, AutoRecruitment, EnableAutomaticPurchases, AutoBankerOnePurchaseTestMode, DetailedAutomationLog;
         internal static ConfigEntry<int> BankReserve, DailySpendingCap;
-        internal static ConfigEntry<bool> EnableExtendedPlayerBag;
+        internal static ConfigEntry<bool> EnableExtendedPlayerBag, EnableAutoDeposit;
         internal static ConfigEntry<int> PlayerBagCapacityValue;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
         internal static ConfigEntry<bool> DiagnosticRunSmartArchers;
@@ -80,8 +80,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("1.9.63");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=1.9.63.", true);
+                SmokeLog.StartSession("2.0.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.0.0-alpha.1.", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -102,8 +102,9 @@ namespace BetterKingdom.Collectors
             WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Target native worker count.");
             AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 20f, "Minimum interval between native state scans; runtime clamps routine checks to at least 10 seconds and schedules a short recheck after a confirmed purchase.");
             DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets and the protected spending budget quote to the BepInEx log.");
-            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Set the native player Wallet.TotalCapacity property to the configured currency capacity.");
-            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Native wallet capacity applied to each active player; WalletData persists coins and gems, not capacity.");
+            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 500-coin player limit.");
+            EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 500 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
+            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the normal economic player-coin limit is separately fixed at 500.");
             EnablePerformanceDiagnostics = Config.Bind("Diagnostics", "EnablePerformanceDiagnostics", false,
                 "Opt-in profiler: collect frame percentiles/spikes, subsystem CPU distributions, scan sizes, and main-thread allocations; writes aggregated summaries every 15 seconds.");
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
@@ -209,7 +210,8 @@ namespace BetterKingdom.Collectors
             bool autoBankerRequested = DiagnosticsRunAutoBanker && (AutoBankerEnabled.Value || EnableAutomaticPurchases.Value);
             bool needsAutoBankerRuntime = autoBankerRequested;
             AutoBankerRuntimeTypeReady = !needsAutoBankerRuntime || RegisterInjectedType<AutoBankerRuntime>("AutoBankerRuntime");
-            PlayerBagCapacityRuntimeTypeReady = !EnableExtendedPlayerBag.Value || RegisterInjectedType<PlayerBagCapacityRuntime>("PlayerBagCapacityRuntime");
+            bool walletRuntimeRequested = EnableExtendedPlayerBag.Value || EnableAutoDeposit.Value;
+            PlayerBagCapacityRuntimeTypeReady = !walletRuntimeRequested || RegisterInjectedType<PlayerBagCapacityRuntime>("PlayerBagCapacityRuntime");
             BetterKingdomRuntimeTypeReady = RegisterInjectedType<BetterKingdomRuntime>("BetterKingdomRuntime");
 
             try
@@ -228,7 +230,7 @@ namespace BetterKingdom.Collectors
             bool autoBankerRuntimeAttached = false;
             string autoBankerInitializationError = null;
             if ((needsAutoBankerRuntime && AutoBankerRuntimeTypeReady) ||
-                (EnableExtendedPlayerBag.Value && PlayerBagCapacityRuntimeTypeReady) || BetterKingdomRuntimeTypeReady)
+                (walletRuntimeRequested && PlayerBagCapacityRuntimeTypeReady) || BetterKingdomRuntimeTypeReady)
             {
                 try
                 {
@@ -239,7 +241,7 @@ namespace BetterKingdom.Collectors
                         _runtimeRoot.AddComponent<AutoBankerRuntime>();
                         autoBankerRuntimeAttached = true;
                     }
-                    if (EnableExtendedPlayerBag.Value && PlayerBagCapacityRuntimeTypeReady) _runtimeRoot.AddComponent<PlayerBagCapacityRuntime>();
+                    if (walletRuntimeRequested && PlayerBagCapacityRuntimeTypeReady) _runtimeRoot.AddComponent<PlayerBagCapacityRuntime>();
                     if (BetterKingdomRuntimeTypeReady) _runtimeRoot.AddComponent<BetterKingdomRuntime>();
                 }
                 catch (Exception ex)
@@ -260,18 +262,19 @@ namespace BetterKingdom.Collectors
 
             if (EnablePersistence.Value && !AutoBankerPersistence.StorageConfigured)
                 Log.LogWarning("AutoBanker transaction ledger storage could not be configured; automated purchases remain fail-closed.");
-            if (EnableExtendedPlayerBag.Value && !PlayerBagCapacityRuntimeTypeReady)
-                Log.LogWarning("Extended player bag remains inactive because its IL2CPP runtime component could not be registered.");
+            if (walletRuntimeRequested && !PlayerBagCapacityRuntimeTypeReady)
+                Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 1.9.63 loaded; Archer guard depth normalized at native assignment; profiler=" +
+            Log.LogInfo("Better Kingdom 2.0.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
                     ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled in serial multi-purchase mode")
                     : "disabled") +
-                "; vanilla shops remain untouched; extended native wallet capacity=" +
+                "; vanilla shops remain untouched; native wallet technical capacity=" +
                 (EnableExtendedPlayerBag.Value && PlayerBagCapacityRuntimeTypeReady ? PlayerBagCapacityValue.Value.ToString() : "disabled") +
-                "; native coin purse visual scaling=" + (EnableExtendedPlayerBag.Value ? "enabled when CurrencyBag initializes" : "disabled") +
+                "; wallet coin limit=" + (EnableAutoDeposit.Value ? AutoDepositRules.DefaultWalletCoinLimit + " (AutoDeposit enabled)" : "AutoDeposit disabled") +
+                "; native coin purse visual scaling=" + (EnableExtendedPlayerBag.Value || EnableAutoDeposit.Value ? "enabled when CurrencyBag initializes" : "disabled") +
                 "; read-only Greed schedule observer=" + (EnableGreedDiagnostics.Value && GreedWaveDiagnostics.HookAvailable ? "enabled" : "disabled") + ".");
             Log.LogInfo("Smart feature gates: compact independent Archer wall defense=" +
                 (EnableIndependentArcherWallCorrection.Value ? "enabled" : "disabled") +
@@ -283,7 +286,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 1.9.63");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.0.0-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
@@ -352,6 +355,8 @@ namespace BetterKingdom.Collectors
         {
             try { PlayerBagCapacity.RestoreAll(); }
             catch (Exception ex) { Log.LogWarning("Player wallet capacity restoration failed: " + ex.GetType().Name); }
+            try { AutoDeposit.Reset(); }
+            catch (Exception ex) { Log.LogWarning("AutoDeposit transient state cleanup failed: " + ex.GetType().Name); }
             try { CoinBagVisualScale.Restore(); }
             catch (Exception ex) { Log.LogWarning("Coin bag visual scale restoration failed: " + ex.GetType().Name); }
             try { GreedWaveDiagnostics.Reset(); }
