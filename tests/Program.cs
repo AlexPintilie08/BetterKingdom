@@ -82,6 +82,9 @@ internal static class Program
         string diagnostics = File.ReadAllText(Path.Combine(projectRoot, "RuntimePerformanceDiagnostics.cs"));
         string runtime = File.ReadAllText(Path.Combine(projectRoot, "BetterKingdomRuntime.cs"));
         string project = File.ReadAllText(Path.Combine(projectRoot, "BetterKingdom.Collectors.csproj"));
+        string scanCache = File.ReadAllText(Path.Combine(projectRoot, "UnityObjectScanCache.cs"));
+        string banker = File.ReadAllText(Path.Combine(projectRoot, "AutoBanker.cs"));
+        string bankResolver = File.ReadAllText(Path.Combine(projectRoot, "BankBalanceResolver.cs"));
         string hud = File.ReadAllText(Path.Combine(projectRoot, "VillageHUDRenderer.cs"));
         string workers = File.ReadAllText(Path.Combine(projectRoot, "WorkerDistribution.cs"));
         string wallHistory = File.ReadAllText(Path.Combine(projectRoot, "WallDestructionHistory.cs"));
@@ -118,6 +121,18 @@ internal static class Program
             hud.Contains("PerformanceSubsystem.VillageHudRendering", StringComparison.Ordinal) &&
             hud.Contains("PerformanceSubsystem.VillageHudSampling", StringComparison.Ordinal),
             "VillageHUD skips non-Repaint IMGUI events and profiles sampling separately");
+        True(project.Contains("Compile Include=\"UnityObjectScanCache.cs\"", StringComparison.Ordinal) &&
+            scanCache.Contains("Time.frameCount", StringComparison.Ordinal) &&
+            scanCache.Contains("FindObjectsSortMode.None", StringComparison.Ordinal) &&
+            scanCache.Contains("FrameSnapshots.TryGetValue", StringComparison.Ordinal) &&
+            banker.Contains("UnityObjectScanCache.FindObjects<Droppable>", StringComparison.Ordinal) &&
+            banker.Contains("UnityObjectScanCache.Invalidate();", StringComparison.Ordinal) &&
+            bankResolver.Contains("UnityObjectScanCache.FindObjects<Banker>", StringComparison.Ordinal) &&
+            hud.Contains("UnityObjectScanCache.FindObjects<Peasant>", StringComparison.Ordinal) &&
+            !banker.Contains("Object.FindObjectsOfType", StringComparison.Ordinal) &&
+            !bankResolver.Contains("Object.FindObjectsOfType", StringComparison.Ordinal) &&
+            !hud.Contains("Object.FindObjectsOfType", StringComparison.Ordinal),
+            "active scene scans share one frame snapshot and refresh after a native purchase without deprecated sorting scans");
         True(wallHistory.Contains("_targetResolutionAttempted", StringComparison.Ordinal) &&
             wallHistory.Contains("Plugin.DiagnosticsRunWallIntegrity", StringComparison.Ordinal),
             "wall-integrity reflection target is cached and its Harmony path is isolated");
@@ -211,14 +226,13 @@ internal static class Program
             !collectorHud.Contains("_performanceLine", StringComparison.Ordinal) &&
             runtimeProfiler.Contains("SampleFrame", StringComparison.Ordinal),
             "the VillageHUD FPS-only sampler is removed while the opt-in runtime profiler remains");
-        True(plugin.Contains("Config.Bind(\"AutoBanker\", \"DailySpendingCap\", 100", StringComparison.Ordinal),
-            "AutoBanker source default is 100 coins per game day");
-        True(installedConfig.Contains("DailySpendingCap = 100", StringComparison.Ordinal) &&
-            installedConfig.Contains("BankReserve = 200", StringComparison.Ordinal) &&
+        True(plugin.Contains("Config.Bind(\"AutoBanker\", \"BankReserve\", 200", StringComparison.Ordinal),
+            "AutoBanker keeps its configurable Banker reserve");
+        True(installedConfig.Contains("BankReserve = 200", StringComparison.Ordinal) &&
             installedConfig.Contains("OnePurchaseTestMode = false", StringComparison.Ordinal) &&
             !installedConfig.Contains("FPSCap", StringComparison.Ordinal) &&
             !installedConfig.Contains("[Performance]", StringComparison.Ordinal),
-            "installed config has the raised budget and no Better Kingdom FPS-cap setting");
+            "installed test fixture preserves the bank reserve and has no Better Kingdom FPS-cap setting");
         True(diagnostics.Contains("EnablePerformanceDiagnostics", StringComparison.Ordinal) &&
             diagnostics.Contains("p50/p95/p99", StringComparison.Ordinal) &&
             diagnostics.Contains("GetAllocatedBytesForCurrentThread", StringComparison.Ordinal) &&
@@ -911,46 +925,41 @@ internal static class Program
     private static void AutoBankerPlanningRules()
     {
         AutoBankerPurchasePlan plan = AutoBankerRules.SelectNextPriority(
-            0, 3, 0, 0, 100, 0, 0, 200, 0);
+            0, 3, 0, 0, 100, 0, 0, 0);
         Equal(AutoBankerPurchaseKind.Farmer, plan.Kind, "Farmers have first purchase priority");
         Equal(3, plan.Deficit, "Farmer deficit uses usable plots");
 
         plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 1, 20, 100, 0, 0, 200, 0);
+            3, 3, 1, 20, 100, 0, 0, 1);
         Equal(AutoBankerPurchaseKind.Worker, plan.Kind, "Workers follow only after Farmers including outstanding Scythes are covered");
         Equal(80, plan.Deficit, "Worker target deficit is exact");
 
         plan = AutoBankerRules.SelectNextPriority(
-            2, 3, 1, 20, 100, 0, 0, 200, 0);
+            2, 3, 1, 20, 100, 0, 0, 1);
         Equal(AutoBankerPurchaseKind.Worker, plan.Kind, "an unclaimed Scythe satisfies the remaining Farmer slot before the next profession is considered");
         Equal(80, plan.Deficit, "outstanding tools are subtracted before selecting a lower-priority profession");
 
         plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 0, 100, 100, 0, 180, 200, 3);
+            3, 3, 0, 100, 100, 0, 20, 3);
         Equal(AutoBankerPurchaseKind.Archer, plan.Kind, "Archers are third priority after both earlier targets");
-        Equal(17, plan.Deficit, "Archer deficit includes Knight followers and outstanding Bows");
+        Equal(17, plan.Deficit, "unlimited Archer demand is the available Peasant count after outstanding tools");
 
         plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 0, 100, 100, 0, 200, 200, 0);
-        Equal(AutoBankerPurchaseKind.None, plan.Kind, "no purchase is planned after all targets are satisfied");
+            3, 3, 0, 100, 100, 0, 0, 0);
+        Equal(AutoBankerPurchaseKind.None, plan.Kind, "no purchase is planned without an unreserved Peasant");
+        plan = AutoBankerRules.SelectNextPriority(3, 3, 0, 100, 100, 0, 1000000, 0);
+        Equal(1000000, plan.Deficit, "Archer recruitment is explicitly unlimited and follows the actual available population");
+        plan = AutoBankerRules.SelectNextPriority(
+            0, 3, 0, 0, 100, 0, 100, 0, 1 << (int)AutoBankerPurchaseKind.Farmer);
+        Equal(AutoBankerPurchaseKind.None, plan.Kind,
+            "an unavailable Farmer shop holds the strict priority queue instead of recruiting Builders or Archers");
         Equal(0, AutoBankerRules.Deficit(100, int.MaxValue, 0), "excess NPCs do not overflow deficit math");
         Equal(int.MaxValue, AutoBankerRules.TotalDeficit(int.MaxValue, int.MaxValue, 1),
             "aggregated target deficit saturates instead of overflowing");
 
-        Equal(100, AutoBankerRules.GetRemainingBudget(10000, 200, 150, 0), "absolute daily cap is 100 coins");
-        Equal(65, AutoBankerRules.GetRemainingBudget(10000, 200, 100, 35), "upgrading the cap preserves 35 coins already spent today");
-        Equal(1, AutoBankerRules.GetRemainingBudget(10000, 200, 100, 99), "99 coins spent leaves one coin");
-        Equal(0, AutoBankerRules.GetRemainingBudget(10000, 200, 100, 100), "100 coins spent exhausts the daily budget");
-        Equal(0, AutoBankerRules.GetRemainingBudget(10000, 200, 100, 101), "an over-limit persisted spend fails closed");
-        Equal(0, AutoBankerRules.GetRemainingBudget(249, 250, 100, 0), "Banker reserve cannot be crossed");
-        Equal(80, AutoBankerRules.GetRemainingBudget(300, 200, 100, 20), "spending is limited by Bank surplus and remaining daily cap");
-        Equal(2, AutoBankerRules.GetRemainingBudget(1000, 200, 100, 98), "a partial amount below the next tool price remains unspendable");
-
-        True(AutoBankerRules.TryGetDailySpend(12, 11, 99, out int newDaySpend) && newDaySpend == 0,
-            "unused daily budget does not accumulate into a later day");
-        True(AutoBankerRules.TryGetDailySpend(12, 12, 35, out int sameDaySpend) && sameDaySpend == 35,
-            "same-day spend survives a cap upgrade and load");
-        True(!AutoBankerRules.TryGetDailySpend(11, 12, 35, out _), "backwards day state fails closed");
+        Equal(9800, AutoBankerRules.GetSpendableBankCoins(10000, 200), "all Banker coins above the reserve are spendable");
+        Equal(0, AutoBankerRules.GetSpendableBankCoins(249, 250), "Banker reserve cannot be crossed");
+        Equal(100, AutoBankerRules.GetSpendableBankCoins(300, 200), "bank availability is independent of diagnostic daily spending");
         True(AutoBankerRules.IsWithinWorkingHours(5f, true), "native daytime window opens at 05:00");
         True(AutoBankerRules.IsWithinWorkingHours(17.99f, true), "native daytime remains eligible before the evening transition");
         True(!AutoBankerRules.IsWithinWorkingHours(4.99f, true), "purchases are blocked before 05:00");
@@ -972,84 +981,77 @@ internal static class Program
         Equal(0, AutoBankerRules.GetAvailableShopSlots(4, 4), "full shop exposes no available slots");
         Equal(-1, AutoBankerRules.GetAvailableShopSlots(0, 0), "invalid native stock capacity fails closed");
 
-        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 250, 200, 4, 50),
+        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 250, 200, 4),
             "three plot deficit, three unassigned Peasants, four shop slots and Bank 250 plan three Scythes");
-        Equal(2, AutoBankerRules.GetMaximumBatchPurchaseCount(2, 3, 1, 4, 1, 250, 200, 4, 50),
+        Equal(2, AutoBankerRules.GetMaximumBatchPurchaseCount(2, 3, 1, 4, 1, 250, 200, 4),
             "one outstanding Scythe limits the remaining farmer deficit to two additional purchases");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(1, 4, 2, 4, 2, 250, 200, 4, 50),
+        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(1, 4, 2, 4, 2, 250, 200, 4),
             "existing Scythes reserve their Peasants and reduce farmer purchases to the true deficit");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(10, 4, 3, 4, 3, 250, 200, 3, 50),
+        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(10, 4, 3, 4, 3, 250, 200, 3),
             "after three Scythes reserve three Peasants, only one Worker tool can be planned");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 3, 250, 200, 4, 50),
+        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 3, 250, 200, 4),
             "one remaining native shop slot limits the batch to one tool");
-        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 4, 250, 200, 4, 50),
+        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 4, 250, 200, 4),
             "a full native shop cannot accept another tool");
-        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 200, 200, 4, 50),
+        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 200, 200, 4),
             "Bank 200 at reserve cannot fund a tool");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 204, 200, 4, 50),
+        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 204, 200, 4),
             "Bank 204 funds exactly one four-coin tool above reserve");
-        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(8, 3, 0, 4, 0, 215, 200, 4, 50),
+        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(8, 3, 0, 4, 0, 215, 200, 4),
             "Bank 215 limits a four-coin batch to three tools above reserve");
-        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(8, 3, 0, 4, 0, 250, 200, 4, 50),
+        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(8, 3, 0, 4, 0, 250, 200, 4),
             "Bank 250 remains limited by three available Peasants and not the Bank balance");
-        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 300, 200, 4, 2),
-            "two daily coins remaining cannot fund a four-coin tool");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 300, 200, 2, 2),
-            "an exact two-coin remainder can reach the 50-coin daily cap without exceeding it");
-        Equal(0, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 300, 200, 2, 0),
-            "a fully spent 50-coin daily cap blocks another transaction");
+        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 300, 200, 4),
+            "purchases remain eligible after any previously recorded same-day spend");
 
         int idlePeasants = 4;
         int unclaimedScythes = 0;
         AutoBankerPurchasePlan mixedProfessionPlan = AutoBankerRules.SelectNextPriority(
-            0, 3, unclaimedScythes, 0, 100, 0, 0, 200, 0);
+            0, 3, unclaimedScythes, 0, 100, 0, idlePeasants, unclaimedScythes);
         Equal(AutoBankerPurchaseKind.Farmer, mixedProfessionPlan.Kind,
             "a four-Peasant population first allocates tools to the three-Farmer target");
         Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(mixedProfessionPlan.Deficit,
-            idlePeasants, 0, 4, 0, 250, 200, 4, 50), "three Scythes are planned for three free farm plots");
+            idlePeasants, 0, 4, 0, 250, 200, 4), "three Scythes are planned for three free farm plots");
         unclaimedScythes = 3;
         mixedProfessionPlan = AutoBankerRules.SelectNextPriority(
-            0, 3, unclaimedScythes, 0, 100, 0, 0, 200, 0);
+            0, 3, unclaimedScythes, 0, 100, 0, idlePeasants, unclaimedScythes);
         Equal(AutoBankerPurchaseKind.Worker, mixedProfessionPlan.Kind,
             "after three outstanding Scythes cover the Farmer target, Workers become next priority");
         Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(mixedProfessionPlan.Deficit,
-            idlePeasants, unclaimedScythes, 4, 0, 238, 200, 3, 38),
+            idlePeasants, unclaimedScythes, 4, 0, 238, 200, 3),
             "the fourth Peasant can be reserved for one Hammer while three await Scythes");
         Equal(0, AutoBankerRules.GetUnreservedPeasants(idlePeasants, 4),
             "four pending tools cannot reserve more than the four available Peasants");
 
         int simulatedBank = 250;
-        int simulatedSpent = 0;
         int simulatedOutstanding = 0;
         int simulatedShopStock = 0;
         for (int purchase = 0; purchase < 3; purchase++)
         {
             int currentDeficit = AutoBankerRules.Deficit(3, 0, simulatedOutstanding);
-            int currentBudget = AutoBankerRules.GetRemainingBudget(simulatedBank, 200, 50, simulatedSpent);
             int remainingPlan = AutoBankerRules.GetMaximumBatchPurchaseCount(currentDeficit,
-                3, simulatedOutstanding, 4, simulatedShopStock, simulatedBank, 200, 4, currentBudget);
+                3, simulatedOutstanding, 4, simulatedShopStock, simulatedBank, 200, 4);
             True(remainingPlan > 0, "each serialized Scythe transaction remains eligible after the previous confirmation");
             simulatedBank -= 4;
-            simulatedSpent += 4;
             simulatedOutstanding++;
             simulatedShopStock++;
         }
         Equal(238, simulatedBank, "three confirmed Scythes reduce Bank 250 to 238");
-        Equal(12, simulatedSpent, "three confirmed Scythes ledger exactly twelve coins");
+        Equal(12, 250 - simulatedBank, "three confirmed Scythes ledger exactly twelve coins");
         Equal(3, simulatedOutstanding, "three confirmed purchases reserve three Peasants until pickup");
 
         AutoBankerPurchasePlan skippedFullFarmerShop = AutoBankerRules.SelectNextPriority(
-            0, 3, 0, 0, 100, 0, 0, 200, 0, 1 << (int)AutoBankerPurchaseKind.Farmer);
-        Equal(AutoBankerPurchaseKind.Worker, skippedFullFarmerShop.Kind,
-            "a temporarily unavailable higher-priority shop allows a lower profession to be reevaluated");
-        True(AutoBankerRules.IsTemporaryShopUnavailable("SHOP_BUSY"), "a human-busy native shop is a temporary skip");
+            0, 3, 0, 0, 100, 0, 4, 0, 1 << (int)AutoBankerPurchaseKind.Farmer);
+        Equal(AutoBankerPurchaseKind.None, skippedFullFarmerShop.Kind,
+            "a full higher-priority Farmer shop blocks lower-priority recruitment");
+        True(AutoBankerRules.IsTemporaryShopUnavailable("SHOP_BUSY"), "a human-busy native shop is classified as temporarily unavailable");
         True(!AutoBankerRules.IsTemporaryShopUnavailable("SHOP_AMBIGUOUS"), "ambiguous native shops fail closed instead of being skipped");
 
-        True(!AutoBankerRules.CanStartPurchase(false, false, true, true, 300, 200, 4, 50),
+        True(!AutoBankerRules.CanStartPurchase(false, false, true, true, 300, 200, 4),
             "missing payment bridge blocks spending even when all balances permit it");
-        True(!AutoBankerRules.CanStartPurchase(true, true, true, true, 300, 200, 4, 50),
+        True(!AutoBankerRules.CanStartPurchase(true, true, true, true, 300, 200, 4),
             "pending transaction blocks duplicate execution");
-        True(AutoBankerRules.CanStartPurchase(true, false, true, true, 300, 200, 4, 50),
+        True(AutoBankerRules.CanStartPurchase(true, false, true, true, 300, 200, 4),
             "transaction gate accepts only a unique, persistent, authoritative, funded transaction");
 
         True(AutoBankerRules.CanTemporarilyCreditWallet(15, 10000, 4),
@@ -1128,9 +1130,9 @@ internal static class Program
             source.Contains("case PayableShop.ShopType.Bow: return \"ShopBow\";", StringComparison.Ordinal) &&
             source.Contains("default: return null;", StringComparison.Ordinal),
             "native shop selection explicitly whitelists Scythe, Hammer, and Bow");
-        True(source.Contains("FindObjectsByType(Il2CppType.Of<PayableShop>(), FindObjectsSortMode.None)", StringComparison.Ordinal) &&
-            source.Contains("FindObjectsByType(Il2CppType.Of<Droppable>(), FindObjectsSortMode.None)", StringComparison.Ordinal),
-            "AutoBanker uses the verified type-based Unity scans for native game component types");
+        True(source.Contains("UnityObjectScanCache.FindObjects<PayableShop>", StringComparison.Ordinal) &&
+            source.Contains("UnityObjectScanCache.FindObjects<Droppable>", StringComparison.Ordinal),
+            "AutoBanker uses shared type-based Unity snapshots for native game component scans");
         True(!source.Contains("CollectorNPC", StringComparison.Ordinal) &&
             !source.Contains("CollectorRecruitmentMarker", StringComparison.Ordinal),
             "AutoBanker population and tool checks have no Collector type dependency");
@@ -1160,7 +1162,8 @@ internal static class Program
         True(source.Contains("TryCountUnclaimedNativeTools(out outstandingScythes, out outstandingHammers, out outstandingBows", StringComparison.Ordinal) &&
             source.Contains("farmers, farmerTarget, outstandingScythes", StringComparison.Ordinal) &&
             source.Contains("workers, workerTarget, outstandingHammers", StringComparison.Ordinal) &&
-            source.Contains("archers, archerTarget, outstandingBows", StringComparison.Ordinal) &&
+            source.Contains("eligiblePeasants, allOutstandingTools", StringComparison.Ordinal) &&
+            !source.Contains("ArcherTarget", StringComparison.Ordinal) &&
             source.Contains("all native unclaimed tools=\" + allOutstandingTools", StringComparison.Ordinal),
             "priority planning subtracts all observed unclaimed Scythes, Hammers, and Bows and reserves available Peasants");
         True(source.Contains("shop.CanPay(player)", StringComparison.Ordinal) &&
@@ -1231,21 +1234,23 @@ internal static class Program
             "another island gets a distinct daily ledger: " + secondError);
         Equal(0, islandTwo.DailySpent, "spending on one island does not spend another island's daily allowance");
         True(initialized, "a new island ledger is initialized explicitly");
-        True(ledger.TryRecordIslandSpend(1, 8, 65), "the raised cap permits only the remaining same-day allowance");
-        True(!ledger.TryRecordIslandSpend(1, 8, 1), "per-island daily spending cannot exceed 100 coins");
+        True(ledger.TryRecordIslandSpend(1, 8, 65), "same-day spend above 35 is retained as a diagnostic total");
+        True(ledger.TryRecordIslandSpend(1, 8, 1000), "diagnostic spend above the former 100-coin ceiling is accepted");
+        True(ledger.TryGetIslandDay(1, 8, out islandOne, out _, out _), "same-day diagnostic ledger can be reread");
+        Equal(1100, islandOne.DailySpent, "diagnostic spend is recorded without limiting purchases");
 
         var repeated = new AutoBankerLedger { DayIndex = 8, IslandDays = new List<AutoBankerIslandDayLedger>() };
-        for (int i = 0; i < 25; i++)
-            True(repeated.TryRecordIslandSpend(1, 8, 4), "serialized four-coin purchase " + (i + 1) + " fits within the daily cap");
-        True(!repeated.TryRecordIslandSpend(1, 8, 4), "the next four-coin purchase is rejected once it would exceed the 100-coin daily cap");
+        for (int i = 0; i < 30; i++)
+            True(repeated.TryRecordIslandSpend(1, 8, 4), "serialized four-coin purchase " + (i + 1) + " is counted diagnostically");
+        True(repeated.TryRecordIslandSpend(1, 8, 4), "a confirmed purchase after 120 same-day coins is accepted");
         True(repeated.TryGetIslandDay(1, 8, out AutoBankerIslandDayLedger repeatedDay, out _, out _), "repeated purchase ledger can be reread");
-        Equal(100, repeatedDay.DailySpent, "multiple same-day purchases persist the full 100-coin cap");
-        Equal(25, repeatedDay.PurchasesToday, "purchase count persists across repeated transactions");
+        Equal(124, repeatedDay.DailySpent, "daily spend above the former ceiling remains diagnostic");
+        Equal(31, repeatedDay.PurchasesToday, "purchase count remains diagnostic above the former ceiling");
         True(repeated.TryGetIslandDay(1, 9, out repeatedDay, out _, out _), "repeated purchase ledger advances with native island day");
         Equal(0, repeatedDay.DailySpent, "new day resets without carrying unused spending forward");
         True(ledger.TryGetIslandDay(1, 9, out islandOne, out bool reset, out string nextDayError),
             "next island day can be opened: " + nextDayError);
-        Equal(0, islandOne.DailySpent, "unused daily allowance does not accumulate to the next island day");
+        Equal(0, islandOne.DailySpent, "daily spend diagnostics reset for a new island day");
         True(reset, "new island day resets and is marked for persistence");
         True(!ledger.TryGetIslandDay(1, 7, out _, out _, out _), "backwards island day fails closed");
     }
@@ -1259,17 +1264,17 @@ internal static class Program
         {
             File.WriteAllText(config,
                 "[HUD]\nEnabled = true\n[AutoBanker]\nEnabled = true\nEnableAutomaticPurchases = true\n" +
-                "OnePurchaseTestMode = true\nBankReserve = 200\nDailySpendingCap = 100\n[Workers]\nEnabled = false\n");
+                "OnePurchaseTestMode = true\nBankReserve = 200\n[Workers]\nEnabled = false\n");
             True(AutoBankerSmokeLog.TryReadAutoBankerConfig(config, out Dictionary<string, string> values, out string configError),
                 "smoke logger reads only the AutoBanker section: " + configError);
             Equal("MATCH", AutoBankerSmokeLog.CompareConfigValue(values, "Enabled", "true"),
                 "effective AutoBanker config can be compared with the file");
-            Equal("MATCH", AutoBankerSmokeLog.CompareConfigValue(values, "DailySpendingCap", "100"),
-                "the native config key for daily budget is verified");
+            Equal("MATCH", AutoBankerSmokeLog.CompareConfigValue(values, "BankReserve", "200"),
+                "the configurable Banker reserve is verified");
             Equal("MISMATCH(file=true, effective=false)", AutoBankerSmokeLog.CompareConfigValue(values, "Enabled", "false"),
                 "configuration mismatch is reported rather than normalized silently");
-            Equal("MISSING", AutoBankerSmokeLog.CompareConfigValue(values, "DailyBudget", "50"),
-                "a non-existent DailyBudget alias is not treated as the real setting");
+            Equal("MISSING", AutoBankerSmokeLog.CompareConfigValue(values, "AutoRecruitment", "true"),
+                "a missing optional AutoBanker setting remains missing rather than being inferred");
             Equal("INSUFFICIENT_BANK_RESERVE", AutoBankerSmokeLog.ClassifyBlockReason("Bank=11; Reserve=200; Cost=4; RequiredBankBalance=204"),
                 "bank reserve failure receives a stable diagnostic code");
             Equal("NO_AVAILABLE_PEASANTS", AutoBankerSmokeLog.ClassifyBlockReason("no eligible native Peasant is available"),
@@ -1355,12 +1360,12 @@ internal static class Program
             True(store.TryLoad("offline-test-campaign", out AutoBankerLedger loaded, out string loadError),
                 "daily spend ledger reloads: " + loadError);
             Equal(27, loaded.DayIndex, "ledger day survives save/load");
-            Equal(35, loaded.DailySpent, "spent amount survives save/load when the daily cap is raised");
+            Equal(35, loaded.DailySpent, "diagnostic spend survives save/load");
             Equal(9, loaded.PurchasesToday, "purchase count survives save/load");
             Equal(2, loaded.IslandDays.Count, "per-island records survive save/load");
             Equal(35, loaded.IslandDays[0].DailySpent, "current island daily spend survives save/load");
-            Equal(65, AutoBankerRules.GetRemainingBudget(10000, 200, 100, loaded.IslandDays[0].DailySpent),
-                "reloaded same-day ledger grants only the additional allowance under the 100-coin cap");
+            Equal(9800, AutoBankerRules.GetSpendableBankCoins(10000, 200),
+                "recorded diagnostic spend does not reduce Bank funds available above reserve");
             Equal(9, loaded.IslandDays[1].DailySpent, "another island's daily spend remains distinct after save/load");
             True(loaded.TestPurchaseCompleted, "one-purchase test latch survives save/load");
 
@@ -1388,14 +1393,14 @@ internal static class Program
                 "the two-transaction batch ledger reloads after both commits");
             Equal(8, batchLedger.IslandDays[0].DailySpent, "two transactions persist exactly eight coins spent");
             Equal(2, batchLedger.IslandDays[0].PurchasesToday, "two serial transactions persist as two purchases");
-            for (int i = 2; i < 25; i++)
-                True(batchLedger.TryRecordIslandSpend(1, 27, 4), "reloaded ledger accepts serialized purchase up to 100 coins: " + (i + 1));
-            True(!batchLedger.TryRecordIslandSpend(1, 27, 4), "reloaded ledger blocks spending beyond 100 coins");
+            for (int i = 2; i < 31; i++)
+                True(batchLedger.TryRecordIslandSpend(1, 27, 4), "reloaded ledger records serialized purchase " + (i + 1));
             True(store.TrySave("offline-batch-campaign", batchLedger, out saveError),
-                "100-coin daily ledger saves without changing the schema");
+                "diagnostic ledger saves after more than 100 same-day coins");
             True(store.TryLoad("offline-batch-campaign", out batchLedger, out loadError),
-                "100-coin daily ledger reloads");
-            Equal(100, batchLedger.IslandDays[0].DailySpent, "100-coin spend survives the existing sidecar format");
+                "diagnostic ledger reloads after more than 100 same-day coins");
+            Equal(124, batchLedger.IslandDays[0].DailySpent, "124 same-day coins survive the existing sidecar format without a spend gate");
+            Equal(31, batchLedger.IslandDays[0].PurchasesToday, "all 31 serial purchases remain diagnostic after reload");
         }
         finally
         {
@@ -2106,10 +2111,10 @@ internal static class Program
             renderer.Contains("archer.isKnightSoldier", StringComparison.Ordinal) &&
             renderer.Contains("GameAccess.Read<System.Collections.Generic.HashSet<Archer>>(owner, \"_archers\").Contains(archer)", StringComparison.Ordinal),
             "archer assignment uses native collection membership and reciprocal Knight ownership");
-        True(renderer.Contains("FindObjectsOfType<Ninja>()", StringComparison.Ordinal) &&
+        True(renderer.Contains("UnityObjectScanCache.FindObjects<Ninja>", StringComparison.Ordinal) &&
             renderer.Contains("CountUniqueUnitIds", StringComparison.Ordinal),
             "Pikes combines live unique Pikeman/Ninja identities");
-        True(renderer.Contains("PayableShop[] shops", StringComparison.Ordinal) &&
+        True(renderer.Contains("Il2CppReferenceArray<UnityEngine.Object> shops", StringComparison.Ordinal) &&
             renderer.Contains("shop.GetItemCount()", StringComparison.Ordinal) &&
             !renderer.Contains("shop.Pay(", StringComparison.Ordinal),
             "pending tool display reads native shop counts without altering purchases");
@@ -2126,11 +2131,17 @@ internal static class Program
             !wallSampling.Contains("FindObjectsOfType<", StringComparison.Ordinal),
             "wall integrity reads native outer Wall Damageable health on the existing throttled population cadence");
         True(hudRebuild.Contains("VillageHudTextRules.BuildCompactText", StringComparison.Ordinal) &&
-            hudRebuild.Contains("_farmerLine + \" · \" + _farmLine.Trim()", StringComparison.Ordinal) &&
+            hudRebuild.Contains("_farmerLine + \" / \" + _farmLine.Trim()", StringComparison.Ordinal) &&
             hudRebuild.Contains("_knightLine + \" · \" + _pikeLine.Trim()", StringComparison.Ordinal) &&
             hudRebuild.Contains("_wallIntegrityLine", StringComparison.Ordinal) &&
             hudRebuild.Contains("_wallLossLine", StringComparison.Ordinal),
             "compact mode groups key statistics; detailed mode preserves every row and includes session wall losses");
+        True(renderer.Contains("CountAvailablePeasants", StringComparison.Ordinal) &&
+            renderer.Contains("_workerCountLine = \"Builders \"", StringComparison.Ordinal) &&
+            renderer.Contains("AutoBuy ", StringComparison.Ordinal) &&
+            renderer.Contains("Deposit ", StringComparison.Ordinal) &&
+            renderer.Contains("PixelTextRenderer.CurrencyTexture(_automationLine", StringComparison.Ordinal),
+            "pixel HUD exposes unassigned villagers, Builders target, AutoBuy and AutoDeposit states");
 
         string rendererSource = File.ReadAllText(Path.Combine(projectRoot, "PixelTextRenderer.cs"));
         string drawBody = MethodBody(rendererSource, "private static void DrawTexture(", "private static void PutBlock(");
@@ -2155,21 +2166,21 @@ internal static class Program
     private static void CompactHudLayout()
     {
         string compact = VillageHudTextRules.BuildCompactText(
-            "Peasants 20 · Bows 8 · Hammers 5",
+            "Villagers 20 · Bows 8 · Hammers 5",
             "Scythes 4 · Pikes 2",
-            VillageHudTextRules.CompactWorkerLine("Workers 12", "Busy 4 · Free 8", "Left 7 · Right 5"),
-            "Farmers 5 · Farms 2 · Plots 6",
+            VillageHudTextRules.CompactWorkerLine("Builders 12 / 100", "Busy 4 · Free 8", "Left 7 · Right 5"),
+            "Farmers 5 / Plots 6 · Farms 2",
             "Archers 20 · Free L 8/R 8 · With knights 4",
             "Knights 4 · Pikes 6",
             VillageHudTextRules.CompactWallLine("Walls · L 92% · R 88%",
                 "Observed wall destruction · L 3 · R 1"),
             VillageHudTextRules.CompactWorldLine("Cliff side · Left"));
         string[] lines = compact.Split('\n');
-        Equal("Peasants 20 · Bows 8 · Hammers 5", lines[0],
+        Equal("Villagers 20 · Bows 8 · Hammers 5", lines[0],
             "first compact row uses clear Bow and Hammer shop labels");
         Equal("Scythes 4 · Pikes 2", lines[1],
             "second compact row names Scythe and Pike stock without abbreviations");
-        Equal("Workers 12 · Busy 4 · Free 8 · L 7/R 5", lines[2],
+        Equal("Builders 12 / 100 · Busy 4 · Free 8 · L 7/R 5", lines[2],
             "worker totals, availability, and side counts share one compact row");
         Equal("Walls L 92%/R 88% · Observed destruction L 3/R 1", lines[6],
             "wall row reports observed destruction without claiming a wave boundary");

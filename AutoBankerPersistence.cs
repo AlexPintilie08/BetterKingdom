@@ -133,9 +133,8 @@ namespace BetterKingdom.Collectors
             if (amount <= 0) return false;
             if (!TryGetIslandDay(islandIndex, dayIndex, out AutoBankerIslandDayLedger entry, out _, out _)) return false;
             long updated = (long)entry.DailySpent + amount;
-            if (updated > AutoBankerRules.AbsoluteDailyCoinCap || entry.PurchasesToday == int.MaxValue) return false;
-            entry.DailySpent = (int)updated;
-            entry.PurchasesToday++;
+            entry.DailySpent = updated > int.MaxValue ? int.MaxValue : (int)updated;
+            if (entry.PurchasesToday < int.MaxValue) entry.PurchasesToday++;
             return true;
         }
 
@@ -181,8 +180,7 @@ namespace BetterKingdom.Collectors
         internal bool IsValid()
         {
             return IslandIndex >= 0 && DayIndex >= 0 && DailySpent >= 0 &&
-                DailySpent <= AutoBankerRules.AbsoluteDailyCoinCap && PurchasesToday >= 0 &&
-                PurchasesToday <= AutoBankerRules.AbsoluteDailyCoinCap;
+                PurchasesToday >= 0;
         }
     }
 }

@@ -20,7 +20,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<int> VillageHudX, VillageHudY, VillageHudFontSize;
         internal static ConfigEntry<bool> VillageHudDetailedMode;
         internal static ConfigEntry<bool> AutoBankerEnabled, AutoRecruitment, EnableAutomaticPurchases, AutoBankerOnePurchaseTestMode, DetailedAutomationLog;
-        internal static ConfigEntry<int> BankReserve, DailySpendingCap;
+        internal static ConfigEntry<int> BankReserve;
         internal static ConfigEntry<bool> EnableExtendedPlayerBag, EnableAutoDeposit;
         internal static ConfigEntry<int> PlayerBagCapacityValue;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
@@ -29,7 +29,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> DiagnosticRunEnhancedStatues, DiagnosticRunAutoBanker;
         internal static ConfigEntry<bool> DiagnosticRunVillageHUD;
         internal static ConfigEntry<bool> DiagnosticRunWallIntegrity, DiagnosticRunDayClock;
-        internal static ConfigEntry<int> ArcherTarget, WorkerTarget;
+        internal static ConfigEntry<int> WorkerTarget;
         internal static ConfigEntry<float> AutomationInterval;
         internal static ConfigEntry<string> CampaignKey;
         internal static ConfigEntry<bool> EnableIntegratedDayClock, IntegratedDayClockVisible;
@@ -94,14 +94,12 @@ namespace BetterKingdom.Collectors
             VillageHudDetailedMode = Config.Bind("HUD", "DetailedMode", false, "Show every VillageHUD detail row; normal mode uses a compact nine-line layout.");
             AutoBankerEnabled = Config.Bind("AutoBanker", "Enabled", false, "Enable AutoBanker planning and the optional Banker-funded native shop purchases.");
             AutoRecruitment = Config.Bind("AutoBanker", "AutoRecruitment", false, "Report target deficits for native Farmers, workers, and archers.");
-            EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while all budget, reserve, population, persistence, and world-authority checks pass.");
-            AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", true, "Safety mode: permit at most one confirmed native tool purchase per campaign. When false, allow repeated purchases subject to the persisted per-island daily budget and reserve.");
+            EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while reserve, population, persistence, and world-authority checks pass.");
+            AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", false, "Optional diagnostic safety mode: permit at most one confirmed native tool purchase per campaign. Disabled by default so serial purchases can satisfy current population deficits.");
             BankReserve = Config.Bind("AutoBanker", "BankReserve", 200, "Minimum native Banker balance to preserve before any automated purchase.");
-            DailySpendingCap = Config.Bind("AutoBanker", "DailySpendingCap", 100, "Maximum automated spending per in-game day. Runtime enforces an absolute 100-coin cap.");
-            ArcherTarget = Config.Bind("AutoBanker", "ArcherTarget", 200, "Target native archer count.");
-            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Target native worker count.");
+            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder target; native Workers are recruited to 100 after usable farm plots are staffed.");
             AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 20f, "Minimum interval between native state scans; runtime clamps routine checks to at least 10 seconds and schedules a short recheck after a confirmed purchase.");
-            DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets and the protected spending budget quote to the BepInEx log.");
+            DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets, reserve, bank availability, and spend diagnostics to the BepInEx log.");
             EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 500-coin player limit.");
             EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 500 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
             PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the normal economic player-coin limit is separately fixed at 500.");
@@ -291,7 +289,7 @@ namespace BetterKingdom.Collectors
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
                 SmokeLog.SetSummary("BankReserve", BankReserve.Value);
-                SmokeLog.SetSummary("DailyBudgetRemaining", "UNKNOWN (runtime ledger not loaded)");
+                SmokeLog.SetSummary("DailySpendDiagnostics", "UNKNOWN (runtime ledger not loaded)");
                 SmokeLog.Info("AutoBanker initialized=" + (autoBankerRuntimeAttached ? "true" : needsAutoBankerRuntime ? "false" : "not requested") +
                     "; purchase gates: AutoBanker.Enabled=" + AutoBankerEnabled.Value +
                     ", EnableAutomaticPurchases=" + EnableAutomaticPurchases.Value +
@@ -312,13 +310,11 @@ namespace BetterKingdom.Collectors
             string purchases = EnableAutomaticPurchases.Value.ToString().ToLowerInvariant();
             string testMode = AutoBankerOnePurchaseTestMode.Value.ToString().ToLowerInvariant();
             string reserve = BankReserve.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            string daily = DailySpendingCap.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
             bool matches = read &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "Enabled", enabled) == "MATCH" &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "EnableAutomaticPurchases", purchases) == "MATCH" &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "OnePurchaseTestMode", testMode) == "MATCH" &&
-                AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) == "MATCH" &&
-                AutoBankerSmokeLog.CompareConfigValue(fileValues, "DailySpendingCap", daily) == "MATCH";
+                AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) == "MATCH";
             string status = !read ? "UNKNOWN" : matches ? "PASS" : "FAIL";
             string details = "config=betterkingdom.collectors.cfg; AutoBanker.Enabled=" + enabled + " (file=" +
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "Enabled", enabled) : "UNKNOWN") +
@@ -328,15 +324,13 @@ namespace BetterKingdom.Collectors
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "OnePurchaseTestMode", testMode) : "UNKNOWN") +
                 "); BankReserve=" + reserve + " (file=" +
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) : "UNKNOWN") +
-                "); DailySpendingCap=" + daily + " (file=" +
-                (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "DailySpendingCap", daily) : "UNKNOWN") +
-                "); DailyBudget config key is DailySpendingCap; " + (read ? "file/effective values compared" : "config read failed: " + error);
+                "); " + (read ? "file/effective safety settings compared" : "config read failed: " + error);
             SmokePoint("SMOKE-003", status, details, true);
             SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
             SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
             SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
             SmokeLog.SetSummary("BankReserve", BankReserve.Value);
-            SmokeLog.SetSummary("DailyBudgetRemaining", "UNKNOWN (DailySpendingCap=" + daily + "; runtime ledger not loaded)");
+            SmokeLog.SetSummary("DailySpendDiagnostics", "UNKNOWN (runtime ledger not loaded)");
         }
 
         internal static void SmokePoint(string id, string state, string detail, bool flush = false, string transactionId = null)
@@ -363,6 +357,8 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Greed diagnostic state cleanup failed: " + ex.GetType().Name); }
             try { RuntimePerformanceDiagnostics.Reset(); }
             catch (Exception ex) { Log.LogWarning("Performance diagnostics cleanup failed: " + ex.GetType().Name); }
+            try { UnityObjectScanCache.Invalidate(); }
+            catch (Exception ex) { Log.LogWarning("Unity object scan cache cleanup failed: " + ex.GetType().Name); }
             try { if (Harmony != null) Harmony.UnpatchSelf(); }
             catch (Exception ex) { Log.LogWarning("Harmony cleanup failed: " + ex.GetType().Name); }
             DayClockRenderer.Reset();

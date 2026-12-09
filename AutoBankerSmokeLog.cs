@@ -49,12 +49,12 @@ namespace BetterKingdom.Collectors
             _summary["Bank"] = "UNKNOWN";
             _summary["BankSource"] = "UNKNOWN";
             _summary["BankReserve"] = "UNKNOWN";
-            _summary["DailyBudgetRemaining"] = "UNKNOWN";
+            _summary["DailySpendDiagnostics"] = "UNKNOWN";
             _summary["SpendableCoins"] = "UNKNOWN";
             _summary["PlayerWallet"] = "UNKNOWN";
             _summary["Peasants"] = "UNKNOWN";
             _summary["Farmers"] = "UNKNOWN";
-            _summary["Workers"] = "UNKNOWN";
+            _summary["Builders"] = "UNKNOWN";
             _summary["Archers"] = "UNKNOWN";
             _summary["FarmPlots"] = "UNKNOWN";
             _summary["UnclaimedTools"] = "UNKNOWN";
@@ -174,7 +174,7 @@ namespace BetterKingdom.Collectors
                 {
                     "Plugin", "AutoBanker", "AutomaticPurchases", "OnePurchaseTestMode", "Scene", "Island", "GameDay",
                     "WorldReady", "PersistenceReady", "SinglePlayer", "WorldAuthority", "Bank", "BankReserve",
-                    "DailyBudgetRemaining", "SpendableCoins", "PlayerWallet", "Peasants", "Farmers", "Workers", "Archers",
+                    "SpendableCoins", "DailySpendDiagnostics", "PlayerWallet", "Peasants", "Farmers", "Builders", "Archers",
                     "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase", "BlockingReason", "LastTransaction"
                 };
                 for (int i = 0; i < order.Length; i++)
@@ -286,7 +286,6 @@ namespace BetterKingdom.Collectors
             if (text.IndexOf("shop is active", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("no eligible native", StringComparison.OrdinalIgnoreCase) >= 0) return "SHOP_NOT_FOUND";
             if ((text.IndexOf("price", StringComparison.OrdinalIgnoreCase) >= 0 && text.IndexOf("reserve", StringComparison.OrdinalIgnoreCase) >= 0) ||
                 (text.IndexOf("RequiredBankBalance", StringComparison.OrdinalIgnoreCase) >= 0 && text.IndexOf("Reserve", StringComparison.OrdinalIgnoreCase) >= 0)) return "INSUFFICIENT_BANK_RESERVE";
-            if (text.IndexOf("daily budget", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("remaining budget", StringComparison.OrdinalIgnoreCase) >= 0) return "INSUFFICIENT_DAILY_BUDGET";
             if (text.IndexOf("CanPay rejected", StringComparison.OrdinalIgnoreCase) >= 0) return "CAN_PAY_FAILED";
             if (text.IndexOf("cannot cover the full native price", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("insufficient bank balance", StringComparison.OrdinalIgnoreCase) >= 0) return "INSUFFICIENT_BANK_BALANCE";
             if (text.IndexOf("reservation exists", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("already pending", StringComparison.OrdinalIgnoreCase) >= 0) return "TRANSACTION_ALREADY_PENDING";

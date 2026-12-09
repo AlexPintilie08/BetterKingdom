@@ -60,6 +60,7 @@
     <Compile Include="WallDestructionHistory.cs" />
     <Compile Include="BankBalanceRules.cs" />
     <Compile Include="BankBalanceResolver.cs" />
+    <Compile Include="UnityObjectScanCache.cs" />
     <Compile Include="WallIntegrityRules.cs" />
     <Compile Include="BepInExMonoCompatibility.cs" />
   </ItemGroup>

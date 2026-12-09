@@ -1,4 +1,5 @@
 using System;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -129,11 +130,11 @@ namespace BetterKingdom.Collectors
                 Banker soleActiveBanker = null;
                 try
                 {
-                    Banker[] bankers = UnityEngine.Object.FindObjectsOfType<Banker>();
-                    RuntimePerformanceDiagnostics.RecordGlobalScan(PerformanceSubsystem.BankResolver,
-                        bankers == null ? 0 : bankers.Length);
-                    foreach (Banker candidate in bankers)
+                    var bankers = UnityObjectScanCache.FindObjects<Banker>(PerformanceSubsystem.BankResolver);
+                    if (bankers == null) throw new InvalidOperationException("Unity returned no Banker collection");
+                    for (int i = 0; i < bankers.Length; i++)
                     {
+                        Banker candidate = bankers[i] == null ? null : bankers[i].TryCast<Banker>();
                         if (candidate == null || candidate.gameObject == null || candidate.gameObject.scene.handle != liveSceneHandle) continue;
                         int candidateBalance;
                         string candidateReason;

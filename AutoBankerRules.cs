@@ -21,8 +21,6 @@ namespace BetterKingdom.Collectors
 
     internal static class AutoBankerRules
     {
-        internal const int AbsoluteDailyCoinCap = 100;
-
         internal static int Deficit(int target, int existingNpcs, int outstandingTools)
         {
             if (target <= 0) return 0;
@@ -33,18 +31,24 @@ namespace BetterKingdom.Collectors
         internal static AutoBankerPurchasePlan SelectNextPriority(
             int farmers, int farmPlots, int outstandingScythes,
             int workers, int workerTarget, int outstandingHammers,
-            int archersIncludingKnightFollowers, int archerTarget, int outstandingBows,
+            int availablePeasants, int allOutstandingTools,
             int unavailableShopMask = 0)
         {
             int deficit = Deficit(farmPlots, farmers, outstandingScythes);
-            if (deficit > 0 && !IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Farmer))
-                return new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Farmer, deficit);
+            if (deficit > 0)
+                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Farmer)
+                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
+                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Farmer, deficit);
             deficit = Deficit(workerTarget, workers, outstandingHammers);
-            if (deficit > 0 && !IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Worker))
-                return new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Worker, deficit);
-            deficit = Deficit(archerTarget, archersIncludingKnightFollowers, outstandingBows);
-            if (deficit > 0 && !IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Archer))
-                return new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Archer, deficit);
+            if (deficit > 0)
+                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Worker)
+                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
+                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Worker, deficit);
+            deficit = GetUnreservedPeasants(availablePeasants, allOutstandingTools);
+            if (deficit > 0)
+                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Archer)
+                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
+                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Archer, deficit);
             return new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0);
         }
 
@@ -69,19 +73,17 @@ namespace BetterKingdom.Collectors
 
         internal static int GetMaximumBatchPurchaseCount(int deficit, int availablePeasants,
             int allOutstandingTools, int maxItems, int activeAssociatedDroppables,
-            int bankCoins, int reserve, int price, int dailyRemaining)
+            int bankCoins, int reserve, int price)
         {
-            if (deficit <= 0 || price <= 0 || bankCoins < 0 || reserve < 0 || dailyRemaining < 0) return 0;
+            if (deficit <= 0 || price <= 0 || bankCoins < 0 || reserve < 0) return 0;
             int freePeasants = GetUnreservedPeasants(availablePeasants, allOutstandingTools);
             int freeShopSlots = GetAvailableShopSlots(maxItems, activeAssociatedDroppables);
             if (freePeasants <= 0 || freeShopSlots <= 0 || bankCoins < reserve) return 0;
 
             long bankAffordable = ((long)bankCoins - reserve) / price;
-            long budgetAffordable = (long)dailyRemaining / price;
             long limit = Math.Min((long)deficit, freePeasants);
             limit = Math.Min(limit, freeShopSlots);
             limit = Math.Min(limit, bankAffordable);
-            limit = Math.Min(limit, budgetAffordable);
             return limit <= 0 ? 0 : limit > int.MaxValue ? int.MaxValue : (int)limit;
         }
 
@@ -105,15 +107,11 @@ namespace BetterKingdom.Collectors
             return (mask & bit) != 0;
         }
 
-        internal static int GetRemainingBudget(int bankCoins, int reserve, int configuredDailyCap, int spentToday)
+        internal static int GetSpendableBankCoins(int bankCoins, int reserve)
         {
-            if (bankCoins < 0 || reserve < 0 || configuredDailyCap < 0 || spentToday < 0) return 0;
-            int dailyCap = configuredDailyCap > AbsoluteDailyCoinCap ? AbsoluteDailyCoinCap : configuredDailyCap;
-            long surplus = (long)bankCoins - reserve;
-            long remainder = (long)dailyCap - spentToday;
-            if (surplus <= 0 || remainder <= 0) return 0;
-            long available = surplus < remainder ? surplus : remainder;
-            return available > int.MaxValue ? int.MaxValue : (int)available;
+            if (bankCoins < 0 || reserve < 0) return 0;
+            long spendable = (long)bankCoins - reserve;
+            return spendable <= 0 ? 0 : spendable > int.MaxValue ? int.MaxValue : (int)spendable;
         }
 
         internal static bool IsWithinWorkingHours(float currentTime, bool isDaytime)
@@ -132,20 +130,12 @@ namespace BetterKingdom.Collectors
             return remainingDeficit > 0 && unreservedPeasants > 0 && availableShopSlots > 0;
         }
 
-        internal static bool TryGetDailySpend(int currentDay, int ledgerDay, int persistedSpent, out int spentToday)
-        {
-            spentToday = 0;
-            if (currentDay < 0 || ledgerDay < 0 || persistedSpent < 0 || currentDay < ledgerDay) return false;
-            if (currentDay == ledgerDay) spentToday = persistedSpent;
-            return true;
-        }
-
         internal static bool CanStartPurchase(bool nativeBankBridgeVerified, bool pendingTransaction,
             bool persistenceReady, bool worldAuthoritativeSinglePlayer, int bankCoins,
-            int reserve, int price, int remainingBudget)
+            int reserve, int price)
         {
             if (!nativeBankBridgeVerified || pendingTransaction || !persistenceReady ||
-                !worldAuthoritativeSinglePlayer || bankCoins < 0 || reserve < 0 || price <= 0 || remainingBudget < price)
+                !worldAuthoritativeSinglePlayer || bankCoins < 0 || reserve < 0 || price <= 0)
                 return false;
             return (long)bankCoins - price >= reserve;
         }

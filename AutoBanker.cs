@@ -33,7 +33,7 @@ namespace BetterKingdom.Collectors
         private int _batchSpentCoins;
         private int _batchPlannedPurchases;
         private int _batchRemainingDeficit;
-        private int _batchRemainingBudget;
+        private int _batchSpendableCoins;
         private string _batchStopReason;
 
         private sealed class PurchaseObservation
@@ -209,12 +209,6 @@ namespace BetterKingdom.Collectors
                 Block("GAME_DAY_UNAVAILABLE", "Director.CurrentIslandDays returned an invalid island-local day=" + currentDay);
                 return;
             }
-            if (_batchActive && _batchDay >= 0 && currentDay != _batchDay)
-            {
-                Block("BATCH_LIMIT_REACHED", "native island day changed during the serialized batch; the current batch is closed and the next evaluation will use the persisted new-day budget");
-                return;
-            }
-
             bool menuShown;
             try { menuShown = Menu.IsMenuShown; }
             catch (Exception ex)
@@ -261,7 +255,6 @@ namespace BetterKingdom.Collectors
             }
 
             int reserve = Math.Max(0, Plugin.BankReserve.Value);
-            int dailyCap = Math.Max(0, Math.Min(AutoBankerRules.AbsoluteDailyCoinCap, Plugin.DailySpendingCap.Value));
             int spendableAboveReserve = bankAvailable ? Math.Max(0, bankCoins - reserve) : 0;
             SetSummary("BankReserve", reserve);
             SetSummary("SpendableCoins", bankAvailable ? spendableAboveReserve.ToString() : "UNKNOWN");
@@ -330,28 +323,27 @@ namespace BetterKingdom.Collectors
             }
             int farmerTarget = farmPlots;
             int workerTarget = Math.Max(0, Plugin.WorkerTarget.Value);
-            int archerTarget = Math.Max(0, Plugin.ArcherTarget.Value);
             SetSummary("Farmers", farmers + " / " + farmPlots);
-            SetSummary("Workers", workers + " / " + workerTarget);
-            SetSummary("Archers", archers + " / " + archerTarget);
+            SetSummary("Builders", workers + " / " + workerTarget);
+            SetSummary("Archers", archers + " (unlimited; including Knight followers)");
             SetSummary("FarmPlots", farmPlots);
-            Smoke("SMOKE-010", "PASS", "Farmers=" + farmers + "; Workers=" + workers + "; Archers(including Knight followers)=" + archers +
+            Smoke("SMOKE-010", "PASS", "Farmers=" + farmers + "; Builders=" + workers + "; Archers(including Knight followers)=" + archers +
                 "; usableFarmPlots=" + farmPlots + ".");
             Smoke("SMOKE-011", farmers >= farmPlots ? "PASS" : "UNKNOWN", "Farmers=" + farmers + "; targetPlots=" + farmPlots +
                 "; NPC-only deficit=" + Math.Max(0, farmPlots - farmers) + "; outstanding Scythes=UNKNOWN until native shop scan.");
-            Smoke("SMOKE-012", workers >= workerTarget ? "PASS" : "UNKNOWN", "Workers=" + workers + "; target=" + workerTarget +
+            Smoke("SMOKE-012", workers >= workerTarget ? "PASS" : "UNKNOWN", "Builders=" + workers + "; target=" + workerTarget +
                 "; NPC-only deficit=" + Math.Max(0, workerTarget - workers) + "; outstanding Hammers=UNKNOWN until native shop scan.");
-            Smoke("SMOKE-013", archers >= archerTarget ? "PASS" : "UNKNOWN", "Archers=" + archers + "; target=" + archerTarget +
-                "; NPC-only deficit=" + Math.Max(0, archerTarget - archers) + "; outstanding Bows=UNKNOWN until native shop scan.");
+            Smoke("SMOKE-013", "PASS", "Archers including Knight followers=" + archers +
+                "; unlimited bow recruitment is considered only after Farmer and Builder deficits are covered.");
             LogNativeShopDiscovery();
 
             if (Plugin.DetailedAutomationLog.Value && Time.unscaledTime >= _nextLog)
             {
                 _nextLog = Time.unscaledTime + 60f;
                 LogInfo("read-only targets Farmers=" + farmers + "/" + farmerTarget +
-                    ", Workers=" + workers + "/" + workerTarget + ", Archers=" + archers + "/" + archerTarget +
-                    " (active Archer components, including Knight followers); bank=" + bankCoins +
-                    ", reserve=" + reserve + ", daily cap=" + dailyCap + ".");
+                    ", Builders=" + workers + "/" + workerTarget + ", Archers=" + archers +
+                    " (unlimited target; active Archer components include Knight followers); bank=" + bankCoins +
+                    ", reserve=" + reserve + ".");
             }
 
             if (!Plugin.EnableAutomaticPurchases.Value)
@@ -373,13 +365,15 @@ namespace BetterKingdom.Collectors
             int day = currentDay;
             if (!TryLoadLedger(island, day, out int spentToday)) return;
 
-            int remainingBudget = bankAvailable ? AutoBankerRules.GetRemainingBudget(bankCoins, reserve, dailyCap, spentToday) : 0;
-            if (_batchActive) _batchRemainingBudget = remainingBudget;
-            SetSummary("DailyBudgetRemaining", bankAvailable ? remainingBudget + " / " + dailyCap + " (island-day spend=" + spentToday + ")" : "UNKNOWN (bank unavailable)");
-            Smoke("SMOKE-009", bankAvailable ? (remainingBudget > 0 ? "PASS" : "FAIL") : "SKIP",
-                bankAvailable ? "Island=" + island + "; DailySpendingCap=" + dailyCap + "; island-day spent=" + spentToday +
-                    "; bankSurplus=" + spendableAboveReserve + "; spendableNow=" + remainingBudget + "."
-                    : "Per-island ledger loaded, but spendable budget is UNKNOWN until BANK_BALANCE_AVAILABLE.");
+            int spendableBankCoins = bankAvailable
+                ? AutoBankerRules.GetSpendableBankCoins(bankCoins, reserve) : 0;
+            if (_batchActive) _batchSpendableCoins = spendableBankCoins;
+            SetSummary("SpendableCoins", bankAvailable ? spendableBankCoins : "UNKNOWN (bank unavailable)");
+            SetSummary("DailySpendDiagnostics", "Island=" + island + "; day=" + day + "; spent=" + spentToday);
+            Smoke("SMOKE-009", bankAvailable ? (spendableBankCoins > 0 ? "PASS" : "FAIL") : "SKIP",
+                bankAvailable ? "Island=" + island + "; bankSurplusAfterReserve=" + spendableBankCoins +
+                    "; diagnostic island-day spend=" + spentToday + "."
+                    : "Bank availability is UNKNOWN; no purchase can be made.");
 
             bool onePurchaseTestMode = Plugin.AutoBankerOnePurchaseTestMode.Value;
             if (AutoBankerRules.IsOnePurchaseTestBlocked(onePurchaseTestMode, _ledger.TestPurchaseCompleted))
@@ -415,14 +409,15 @@ namespace BetterKingdom.Collectors
             int unreservedPeasants = AutoBankerRules.GetUnreservedPeasants(eligiblePeasants, allOutstandingTools);
             int farmerDeficit = AutoBankerRules.Deficit(farmerTarget, farmers, outstandingScythes);
             int workerDeficit = AutoBankerRules.Deficit(workerTarget, workers, outstandingHammers);
-            int archerDeficit = AutoBankerRules.Deficit(archerTarget, archers, outstandingBows);
-            int remainingDeficit = AutoBankerRules.TotalDeficit(farmerDeficit, workerDeficit, archerDeficit);
+            int archerDeficit = farmerDeficit == 0 && workerDeficit == 0 ? unreservedPeasants : 0;
+            int remainingDeficit = farmerDeficit > 0 ? farmerDeficit :
+                workerDeficit > 0 ? workerDeficit : archerDeficit;
             if (_batchActive) _batchRemainingDeficit = remainingDeficit;
 
             if (remainingDeficit == 0)
             {
                 _lastPurchaseBlock = null;
-                SetSummary("NextPurchase", "NONE (all NPC targets covered by NPCs and outstanding tools)");
+                SetSummary("NextPurchase", "NONE (priority deficits covered; no unreserved Peasants)");
                 SetSummary("CanPurchase", "NO");
                 SetSummary("BlockingReason", "NONE");
                 Smoke("SMOKE-017", "SKIP", "NO_DEFICIT: NPC counts and native unclaimed stock cover all configured targets.");
@@ -454,7 +449,7 @@ namespace BetterKingdom.Collectors
                 plan = AutoBankerRules.SelectNextPriority(
                     farmers, farmerTarget, outstandingScythes,
                     workers, workerTarget, outstandingHammers,
-                    archers, archerTarget, outstandingBows,
+                    eligiblePeasants, allOutstandingTools,
                     unavailableShopMask);
                 if (plan.Kind == AutoBankerPurchaseKind.None)
                 {
@@ -477,7 +472,7 @@ namespace BetterKingdom.Collectors
                         sawUnavailableShop = true;
                         unavailableShopDetails = GetNativeShopTag(shopType) + "=" + shopFailureCode + ": " + shopReason;
                         SmokeInfo("AUTOBANKER BATCH CANDIDATE SKIPPED Tool=" + shopType + "; Shop=" +
-                            GetNativeShopTag(shopType) + "; Reason=" + shopFailureCode + "; lower-priority candidates will be re-evaluated.");
+                            GetNativeShopTag(shopType) + "; Reason=" + shopFailureCode + "; strict priority is held until this shop is usable.");
                         continue;
                     }
                     SetSummary("ShopFound", "UNKNOWN (" + shopFailureCode + ")");
@@ -533,9 +528,9 @@ namespace BetterKingdom.Collectors
                     unavailableShopMask |= 1 << (int)plan.Kind;
                     sawFullShop = true;
                     unavailableShopDetails = GetNativeShopTag(shopType) + " full (" + associatedDroppables + "/" + shopMaxItems + ")";
-                    SmokeInfo("AUTOBANKER BATCH CANDIDATE SKIPPED Tool=" + shopType + "; Shop=" +
-                        GetNativeShopTag(shopType) + "; Reason=SHOP_FULL; Associated=" + associatedDroppables +
-                        "; MaxItems=" + shopMaxItems + "; lower-priority candidates will be re-evaluated.");
+                    SmokeInfo("AUTOBANKER BATCH CANDIDATE BLOCKED Tool=" + shopType + "; Shop=" +
+                        GetNativeShopTag(shopType) + "; Reason=SHOP_FULL; strict profession priority is preserved; Associated=" +
+                        associatedDroppables + "; MaxItems=" + shopMaxItems + ".");
                     continue;
                 }
                 break;
@@ -554,7 +549,6 @@ namespace BetterKingdom.Collectors
             int selectedShopInstanceId = SafeInstanceId(shop);
             int selectedShopSceneHandle = shop.gameObject.scene.handle;
 
-            int budget = AutoBankerRules.GetRemainingBudget(bankCoins, reserve, dailyCap, spentToday);
             int price;
             CurrencyType currency;
             try { price = shop.Price; currency = shop.Currency; }
@@ -578,27 +572,24 @@ namespace BetterKingdom.Collectors
             SetSummary("SpendableCoins", bankAvailable ? spendableAboveReserve.ToString() : "UNKNOWN");
             if ((long)bankCoins - price < reserve)
             { SetSummary("CanPurchase", "NO"); Block("INSUFFICIENT_BANK_FUNDS", "Bank=" + bankCoins + "; Reserve=" + reserve + "; Tool=" + plan.Kind + "; Cost=" + price + "; RequiredBankBalance=" + ((long)reserve + price)); return; }
-            if (Math.Max(0, dailyCap - spentToday) < price)
-            { SetSummary("CanPurchase", "NO"); Block("DAILY_CAP_REACHED", "Tool=" + plan.Kind + "; Cost=" + price + "; DailyBudgetRemaining=" + budget + "; DailyBudget=" + dailyCap + "; SpentToday=" + spentToday); return; }
-            if (price > budget)
-            { SetSummary("CanPurchase", "NO"); Block("DAILY_CAP_REACHED", "Tool=" + plan.Kind + "; Cost=" + price + "; DailyBudgetRemaining=" + budget + "; DailyBudget=" + dailyCap); return; }
             Smoke("SMOKE-008", "PASS", "Bank=" + bankCoins + "; Reserve=" + reserve + "; cost=" + price + "; required balance=" + ((long)reserve + price) + "; eligible=" + ((long)bankCoins - price >= reserve) + ".");
-            Smoke("SMOKE-009", "PASS", "DailyBudget=" + dailyCap + "; spentToday=" + spentToday + "; remaining=" + budget + "; native cost=" + price + ".");
+            Smoke("SMOKE-009", "PASS", "No daily spending cap is applied; diagnostic island-day spend=" + spentToday +
+                "; spendable bank coins after reserve=" + spendableBankCoins + "; native cost=" + price + ".");
 
             int plannedPurchases = AutoBankerRules.GetMaximumBatchPurchaseCount(plan.Deficit,
                 eligiblePeasants, allOutstandingTools, shopMaxItems, associatedDroppables,
-                bankCoins, reserve, price, budget);
+                bankCoins, reserve, price);
             if (!AutoBankerRules.CanStartBatchToolPurchase(plan.Deficit, unreservedPeasants, shopSlotsAvailable) ||
                 plannedPurchases <= 0)
             {
                 Block(shopSlotsAvailable <= 0 ? "SHOP_FULL" : "BATCH_LIMIT_REACHED",
-                    "no safe native purchase fits the current deficit, unreserved Peasants, actual free shop slots, Bank reserve, and daily budget");
+                    "no safe native purchase fits the current deficit, unreserved Peasants, actual free shop slots, and Bank reserve");
                 return;
             }
 
             if (!AutoBankerRules.CanStartPurchase(true,
                 _ledger != null && _ledger.HasPending, AutoBankerPersistence.PersistenceReady,
-                !Managers.IsP2Active && NetworkBigBoss.HasWorldAuth, bankCoins, reserve, price, budget))
+                !Managers.IsP2Active && NetworkBigBoss.HasWorldAuth, bankCoins, reserve, price))
             {
                 Block("native transaction preconditions failed for " + plan.Kind + " at " + shopType);
                 return;
@@ -630,14 +621,14 @@ namespace BetterKingdom.Collectors
             { Block("TRANSACTION_PENDING", "another AutoBanker transaction is still active; no second native Pay was started"); return; }
             BeginBatch(kingdomId, activeSceneHandle, island, day, eligiblePeasants,
                 outstandingScythes, outstandingHammers, outstandingBows,
-                farmerDeficit, workerDeficit, archerDeficit, bankCoins, budget,
+                farmerDeficit, workerDeficit, archerDeficit, bankCoins, spendableBankCoins,
                 plan.Kind, plannedPurchases);
 
             using (AutoDeposit.Suspend())
             {
                 ExecutePurchaseTransaction(banker, wallet, player, shop, shopType, selectedShopInstanceId,
-                    selectedShopSceneHandle, price, bankCoins, reserve, budget,
-                    day, spentToday, outstandingTools, associatedDroppables, eligiblePeasants, onePurchaseTestMode,
+                    selectedShopSceneHandle, price, bankCoins, reserve,
+                    day, outstandingTools, associatedDroppables, eligiblePeasants, onePurchaseTestMode,
                     game, director, island);
             }
         }
@@ -747,8 +738,7 @@ namespace BetterKingdom.Collectors
             Il2CppReferenceArray<UnityEngine.Object> objects;
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                objects = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<PayableShop>(), FindObjectsSortMode.None);
+                objects = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
             }
             catch (Exception ex)
             {
@@ -876,8 +866,8 @@ namespace BetterKingdom.Collectors
         [HideFromIl2Cpp]
         private void ExecutePurchaseTransaction(Banker banker, Wallet wallet, Player player, PayableShop shop,
             PayableShop.ShopType shopType, int selectedShopInstanceId, int selectedShopSceneHandle,
-            int price, int bankBefore, int reserve, int remainingBudget,
-            int day, int spentToday, int outstandingToolsBefore, int associatedDroppablesBefore,
+            int price, int bankBefore, int reserve,
+            int day, int outstandingToolsBefore, int associatedDroppablesBefore,
             int eligiblePeasants, bool onePurchaseTestMode, Game game, Director director, int island)
         {
             if (_ledger == null || _ledger.HasPending ||
@@ -933,9 +923,8 @@ namespace BetterKingdom.Collectors
             }
 
             int bankAfter;
-            if (!AutoBankerRules.TryCalculateBankDebit(bankBefore, reserve, price, out bankAfter) ||
-                price > remainingBudget || (long)spentToday + price > AutoBankerRules.AbsoluteDailyCoinCap)
-            { Block("live Banker balance or remaining daily budget cannot cover the full native price"); return; }
+            if (!AutoBankerRules.TryCalculateBankDebit(bankBefore, reserve, price, out bankAfter))
+            { Block("live Banker balance cannot cover the full native price while preserving the configured reserve"); return; }
 
             int walletCoinsBefore;
             int walletGemsBefore;
@@ -1106,6 +1095,7 @@ namespace BetterKingdom.Collectors
                 paymentPhase = "native-Pay-call";
                 Smoke("SMOKE-022", "PASS", "Invoking native PayableShop.Pay() exactly once.", _activeTransactionId, true);
                 shop.Pay();
+                UnityObjectScanCache.Invalidate();
 
                 paymentComponent = "Wallet";
                 paymentMethod = "RestoreWalletSnapshot";
@@ -1286,8 +1276,7 @@ namespace BetterKingdom.Collectors
             seenInstanceIds.Clear();
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                var items = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<Droppable>(), FindObjectsSortMode.None);
+                var items = UnityObjectScanCache.FindObjects<Droppable>(PerformanceSubsystem.AutoBanker);
                 if (items == null)
                 { reason = "Unity returned no Droppable collection while reconciling native tool inventory"; return false; }
                 for (int i = 0; i < items.Length; i++)
@@ -1344,8 +1333,7 @@ namespace BetterKingdom.Collectors
             seenInstanceIds.Clear();
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                var items = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<Droppable>(), FindObjectsSortMode.None);
+                var items = UnityObjectScanCache.FindObjects<Droppable>(PerformanceSubsystem.AutoBanker);
                 if (items == null)
                 { reason = "Unity returned no Droppable object collection"; return false; }
                 for (int i = 0; i < items.Length; i++)
@@ -1431,12 +1419,13 @@ namespace BetterKingdom.Collectors
             }
             _ledger = completed;
             _lastPurchaseBlock = null;
-            int dailyCap = Math.Max(0, Math.Min(AutoBankerRules.AbsoluteDailyCoinCap, Plugin.DailySpendingCap.Value));
-            int dailyRemaining = AutoBankerRules.GetRemainingBudget(actualBank, reserve, dailyCap, islandLedger.DailySpent);
-            _batchRemainingBudget = dailyRemaining;
+            int spendableAfter = AutoBankerRules.GetSpendableBankCoins(actualBank, reserve);
+            _batchSpendableCoins = spendableAfter;
             SetSummary("Bank", actualBank);
             SetSummary("PlayerWallet", "Coins=" + actualWalletCoins + "; Gems=" + actualWalletGems + "; Total=" + actualWalletTotal);
-            SetSummary("DailyBudgetRemaining", dailyRemaining + " / " + dailyCap + " (island=" + island + ", island-day spend=" + islandLedger.DailySpent + ")");
+            SetSummary("SpendableCoins", spendableAfter);
+            SetSummary("DailySpendDiagnostics", "Island=" + island + "; day=" + day + "; spent=" + islandLedger.DailySpent +
+                "; purchases=" + islandLedger.PurchasesToday);
             SetSummary("CanPurchase", onePurchaseTestMode ? "NO (one-purchase test complete)" : "YES (reevaluation scheduled)");
             SetSummary("BlockingReason", "NONE (purchase completed)");
             SetSummary("LastTransaction", _activeTransactionId + " (CONFIRMED; " + pendingLedger.PendingShopType + ")");
@@ -1453,8 +1442,8 @@ namespace BetterKingdom.Collectors
                 "; Price=" + price + "; BankBefore=" + pendingLedger.PendingStartingBalance + "; BankAfter=" + actualBank +
                 "; WalletBefore=" + pendingLedger.PendingStartingPlayerCoins + "; WalletAfter=" + actualWalletCoins +
                 "; OutstandingToolsBefore=" + outstandingToolsBefore + "; OutstandingToolsAfter=" + outstandingToolsAfter +
-                "; PeasantsAvailable=" + eligiblePeasants + "; DailySpent=" + islandLedger.DailySpent +
-                "; DailyRemaining=" + dailyRemaining + "; TransactionId=" + _activeTransactionId +
+                "; PeasantsAvailable=" + eligiblePeasants + "; DailySpentDiagnostic=" + islandLedger.DailySpent +
+                "; TransactionId=" + _activeTransactionId +
                 "; Result=PURCHASE_CONFIRMED");
             _purchaseConfirmedThisTick = true;
             _batchStopReason = null;
@@ -1590,8 +1579,7 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                var objects = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<PayableShop>(), FindObjectsSortMode.None);
+                var objects = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
                 if (objects == null)
                 {
                     Smoke("SMOKE-015", "UNKNOWN", "Unity returned no PayableShop collection; ShopScythe/ShopHammer/ShopBow are UNKNOWN.");
@@ -1715,8 +1703,7 @@ namespace BetterKingdom.Collectors
             count = 0;
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                var objects = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<Peasant>(), FindObjectsSortMode.None);
+                var objects = UnityObjectScanCache.FindObjects<Peasant>(PerformanceSubsystem.AutoBanker);
                 if (objects == null) return false;
                 for (int i = 0; i < objects.Length; i++)
                 {
@@ -1737,8 +1724,7 @@ namespace BetterKingdom.Collectors
             count = 0;
             try
             {
-                RuntimePerformanceDiagnostics.RecordGlobalScan();
-                var objects = UnityEngine.Object.FindObjectsByType(Il2CppType.Of<Archer>(), FindObjectsSortMode.None);
+                var objects = UnityObjectScanCache.FindObjects<Archer>(PerformanceSubsystem.AutoBanker);
                 if (objects == null) return false;
                 var seen = new System.Collections.Generic.HashSet<int>();
                 for (int i = 0; i < objects.Length; i++)
@@ -1804,7 +1790,7 @@ namespace BetterKingdom.Collectors
         private void BeginBatch(int kingdomId, int sceneHandle, int island, int day,
             int peasants, int outstandingScythes, int outstandingHammers, int outstandingBows,
             int farmersDeficit, int workersDeficit, int archersDeficit, int bank,
-            int dailyRemaining, AutoBankerPurchaseKind firstKind, int plannedPurchases)
+            int spendableBankCoins, AutoBankerPurchaseKind firstKind, int plannedPurchases)
         {
             if (_batchActive) return;
             _batchActive = true;
@@ -1815,15 +1801,16 @@ namespace BetterKingdom.Collectors
             _batchConfirmedPurchases = 0;
             _batchSpentCoins = 0;
             _batchPlannedPurchases = plannedPurchases;
-            _batchRemainingDeficit = AutoBankerRules.TotalDeficit(farmersDeficit, workersDeficit, archersDeficit);
-            _batchRemainingBudget = dailyRemaining;
+            _batchRemainingDeficit = farmersDeficit > 0 ? farmersDeficit :
+                workersDeficit > 0 ? workersDeficit : archersDeficit;
+            _batchSpendableCoins = spendableBankCoins;
             _batchStopReason = null;
             SmokeInfo("AUTOBANKER BATCH START Island=" + island + "; Day=" + day +
                 "; Peasants=" + peasants + "; OutstandingScythes=" + outstandingScythes +
                 "; OutstandingHammers=" + outstandingHammers + "; OutstandingBows=" + outstandingBows +
                 "; FarmersDeficit=" + farmersDeficit + "; WorkersDeficit=" + workersDeficit +
                 "; ArchersDeficit=" + archersDeficit + "; AvailableBank=" + bank +
-                "; DailyRemaining=" + dailyRemaining + "; PlannedPurchases=" + firstKind + " x" + plannedPurchases +
+                "; SpendableAfterReserve=" + spendableBankCoins + "; PlannedPurchases=" + firstKind + " x" + plannedPurchases +
                 " (serial; reevaluated after every confirmed transaction); SceneHandle=" + sceneHandle + ".");
         }
 
@@ -1851,7 +1838,7 @@ namespace BetterKingdom.Collectors
                 "; PurchasesConfirmed=" + _batchConfirmedPurchases +
                 "; CoinsSpent=" + _batchSpentCoins +
                 "; RemainingDeficit=" + _batchRemainingDeficit +
-                "; RemainingBudget=" + _batchRemainingBudget +
+                "; SpendableAfterReserve=" + _batchSpendableCoins +
                 "; ReasonStopped=" + stopped + ".");
             _batchActive = false;
             _batchStopReason = null;
@@ -1879,8 +1866,6 @@ namespace BetterKingdom.Collectors
                 case "INSUFFICIENT_BANK_FUNDS":
                 case "INSUFFICIENT_BANK_RESERVE":
                 case "BANK_BALANCE_CHANGED": return "INSUFFICIENT_BANK_FUNDS";
-                case "DAILY_CAP_REACHED":
-                case "INSUFFICIENT_DAILY_BUDGET": return "DAILY_CAP_REACHED";
                 case "BATCH_LIMIT_REACHED": return "BATCH_LIMIT_REACHED";
                 case "TEST_PURCHASE_ALREADY_COMPLETED": return "BATCH_LIMIT_REACHED";
                 case "BATCH_COMPLETE": return "BATCH_COMPLETE";
