@@ -2,6 +2,10 @@
 
 ## 2.0.0-alpha.1 — 2026-12-09
 
+### Fixed
+
+- BepInEx 5 plugin metadata now uses the valid `System.Version` value `2.0.0`; the package, assembly informational version, and release remain `2.0.0-alpha.1`.
+
 ### Added
 
 - AutoDeposit transfers only the exact player-coin surplus above 500 into the native Banker. Gems and player progress are preserved; bank resolution failure leaves the wallet untouched.
@@ -17,6 +21,5 @@
 
 ### Validation
 
-- macOS Apple Silicon Release build succeeds with zero warnings and zero errors.
-- Offline rules suite passes, including exact surplus/conservation checks, population priority, unlimited Archer demand, and 124 coins of diagnostic same-day spending across save/reload.
-- Runtime loading, HUD appearance, gameplay, and campaign save/reload have not been tested; the game session and active installation were left untouched.
+- The corrected macOS Apple Silicon Release build is recorded in `MACOS_PORT.md`.
+- No automated tests or gameplay sessions were run for this metadata correction. Post-fix plugin initialization and Harmony execution still require the user's manual launch.

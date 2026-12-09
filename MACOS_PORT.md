@@ -4,43 +4,37 @@ Status as of 2026-12-09. This is an experimental port of the v1.9.63 baseline, c
 
 ## Detected local target
 
-- Kingdom Two Crowns Steam build `27203942`, version `2.5.1`.
-- Unity `6000.3.8f1`.
-- The installed game uses the Mono backend: `Assembly-CSharp.dll` and Unity managed assemblies are present; IL2CPP metadata and `GameAssembly` are absent. Interop generation is therefore not applicable.
-- The game executable and `UnityPlayer.dylib` are universal binaries containing `arm64` and `x86_64` slices. The target Mac is Apple Silicon.
-- The active installation, plugin directories and saves have not been modified. All alpha files and build outputs are staged under the task's `work/` directory.
+- The requested target was Kingdom Two Crowns 2.5.1 / Steam build `27203942`. The current local Steam manifest and Unity log now identify build `27257709` / version `2.5.2`, revision `25953`.
+- Unity `6000.3.8f1`, Mono backend, 64-bit ARM. `Assembly-CSharp.dll` and Unity managed assemblies are present; IL2CPP metadata and `GameAssembly` are absent, so interop generation is not applicable.
+- The game executable and `UnityPlayer.dylib` are universal binaries containing `arm64` and `x86_64` slices.
+- BepInEx `5.4.23.6` is installed in the game root. Steam's `LaunchOptions` points to `run_bepinex.sh`.
+- The previous BepInEx log shows successful chainloader startup, discovery of the Better Kingdom plugin type, and rejection because the `2.0.0-alpha.1` attribute value is invalid as `System.Version`. The loader reported `0 plugins to load`.
 
-## Port changes and offline verification
+## Port and static audit
 
-The Windows/IL2CPP target remains `net6.0`. The conditional macOS build targets `netstandard2.1`, uses staged BepInEx 5.4.23.6 and its bundled HarmonyX assembly, and compiles against the local game's Mono-managed assemblies. `BepInExMonoCompatibility.cs` adapts the shared plugin lifecycle, CLR arrays, object identity, and private game-member/method access. Its cached accessors handle Mono fields and IL2CPP-generated properties. Harmony targets and accessed members were checked against metadata from the installed `Assembly-CSharp.dll`; this avoids depending on offsets from earlier game versions.
+The Windows/IL2CPP target remains `net6.0`. The macOS build targets `netstandard2.1`, references installed BepInEx 5.4.23.6, its bundled Harmony assembly, and the local game's Mono managed assemblies. `BepInExMonoCompatibility.cs` maps the shared plugin base to BepInEx 5 `BaseUnityPlugin` and adapts CLR arrays and object identity. The active plugin uses the inherited Mono `Awake`/`OnDestroy` lifecycle. Its config is bound before `Harmony.PatchAll`.
 
-The preserved v1.9.63 baseline output remains at `work/baseline/BetterKingdom-1.9.63-macos-netstandard2.1/BetterKingdom.dll` (SHA-256 `1bd96f306df1d1fa6debbd87324acebce4715d3f8d39c966db653745be5cc0fc`). The alpha build is staged at `work/builds/BetterKingdom-2.0.0-alpha.1/BetterKingdom.dll` (SHA-256 `a345593481a3ac72758870b6e0d2a71fb1dac22177718371e7ebc2c043d25fce`). Its Release build completed with zero warnings and zero errors. The output stages `System.Text.Json` and its runtime dependencies, including `System.Buffers`, `System.Numerics.Vectors`, and `System.Threading.Tasks.Extensions`, which are not present in the installed game bundle. Both offline suites pass: the main rules suite and the Independent Shop prototype suite. The .NET 6 test targets emit SDK end-of-support warnings. Tests do not launch Unity or validate Harmony patches in-game.
+The active runtime components (`AutoBankerRuntime`, `PlayerBagCapacityRuntime`, and `BetterKingdomRuntime`) derive from Unity `MonoBehaviour`; their IL2CPP `IntPtr` constructors are excluded on macOS, leaving the parameterless constructors required by Unity Mono. Mono's ClassInjector shim is a no-op, as expected for this non-IL2CPP backend. Harmony references `BepInEx/core/0Harmony.dll`; the active project compiles against the installed game's assembly metadata. Static review and compilation cannot prove Harmony target resolution or patch execution in-game.
 
-BepInEx `5.4.23.6` macOS universal was downloaded and unpacked only under the task's `work/deps` staging directory. The downloaded archive SHA-256 was `2e711e21f6570da964fce4654b1976500dbe043f61778bce0008500078564638`. Its Doorstop library contains `arm64`, `arm64e`, and `x86_64` slices. This dependency has not been installed into the game bundle.
+The metadata-only correction sets `[BepInPlugin]` to valid `2.0.0` while preserving `2.0.0-alpha.1` as the package, informational, and release version. Installed dependency DLLs and the Better Kingdom configuration are preserved. No game assets or saves are changed.
 
-Example build command (set these paths for the machine doing the build):
+The preserved v1.9.63 baseline output remains at `work/baseline/BetterKingdom-1.9.63-macos-netstandard2.1/BetterKingdom.dll` (SHA-256 `1bd96f306df1d1fa6debbd87324acebce4715d3f8d39c966db653745be5cc0fc`). The corrected alpha build is staged at `work/builds/BetterKingdom-2.0.0-alpha.1/BetterKingdom.dll` (SHA-256 `17f15c2060df101b9382b823d90f44c2db5a745e86c2f09f9527454c73f95e97`); Release compilation succeeded with zero warnings and zero errors. The output stages `System.Text.Json` and runtime dependencies including `System.Buffers`, `System.Numerics.Vectors`, and `System.Threading.Tasks.Extensions`.
+
+Earlier offline suite results are historical; no automated tests are run for this correction. The Windows/IL2CPP target was not built because this Mac does not have the Windows BepInEx 6 interop references.
+
+## Build command
 
 ```sh
 dotnet build BetterKingdom.Collectors.csproj -c Release \
   -p:BetterKingdomPlatform=macOS \
   -p:GameRoot="$GameRoot" \
-  -p:ManagedPath="$GameRoot/Contents/Resources/Data/Managed" \
-  -p:BepInExRoot="$BepInExRoot" \
+  -p:ManagedPath="$GameRoot/KingdomTwoCrowns.app/Contents/Resources/Data/Managed" \
+  -p:BepInExRoot="$GameRoot" \
   -p:OutputPath="$BUILD_OUTPUT/"
 ```
 
-Offline rules tests:
+## Installation and next validation
 
-```sh
-DOTNET_ROLL_FORWARD=Major KTC_GAME_ROOT="$KTC_TEST_FIXTURE_ROOT" \
-  dotnet run --project tests/BetterKingdom.Collectors.Rules.Tests.csproj -c Release
+The active plugin is `BepInEx/plugins/BetterKingdom/BetterKingdom.dll`; that directory was confirmed by the prior chainloader discovery. Before replacing the rejected DLL, the plugin directory, Better Kingdom config, BepInEx log, and Unity log were backed up to `~/Library/Application Support/KingdomTwoCrowns-CodexBackups/KTC-BetterKingdom-invalid-version-before-fix-20261209-mCLsZ8`. The config is preserved byte-for-byte; saves and game assets are untouched.
 
-DOTNET_ROLL_FORWARD=Major \
-  dotnet run --project Prototypes/IndependentShop/tests/IndependentShop.Prototype.Tests.csproj -c Release
-```
-
-## Runtime gate and next validation
-
-No BepInEx files or BetterKingdom DLL have been copied to the active game. The game must be closed before backing up and installing the loader/plugin, and before the first runtime initialization test. That step is pending the user's notice that the game is closed. Saves remain untouched; once that condition is met, the active app/plugin files will be backed up before writes.
-
-The Windows/IL2CPP target was not built here because this Mac does not have the Windows BepInEx 6 interop reference set. After installation, runtime testing is still needed for loader startup, plugin discovery, initialization/logging of each module, scene transitions, Harmony patch execution, UI behavior, and confirmation that campaign saves remain usable. A successful compile and offline tests do not establish runtime compatibility.
+The game is closed. No launch, smoke test, harness, or automated test was run for this correction. The user's manual launch is still needed to verify plugin initialization, module logs, scene transitions, Harmony execution, and UI behavior. A successful build and static audit do not establish runtime compatibility.

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.0.0-alpha.1")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.0.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
