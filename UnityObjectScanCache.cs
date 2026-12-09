@@ -7,7 +7,7 @@ namespace BetterKingdom.Collectors
 {
     // Shares each unsorted scene query for the current Unity frame. The cache is
     // deliberately frame-scoped so population and purchase planning never reuse
-    // a previous frame's entity list. Transactions explicitly invalidate it.
+    // a previous frame's entity list. Transactions refresh stock after Pay.
     internal static class UnityObjectScanCache
     {
         private static readonly Dictionary<Type, Il2CppReferenceArray<UnityEngine.Object>> FrameSnapshots =
@@ -40,6 +40,11 @@ namespace BetterKingdom.Collectors
             FrameSnapshots[type] = found;
             RuntimePerformanceDiagnostics.RecordGlobalScan(subsystem, found.Length);
             return found;
+        }
+
+        internal static void Invalidate<T>() where T : UnityEngine.Object
+        {
+            FrameSnapshots.Remove(typeof(T));
         }
 
         internal static void Invalidate()

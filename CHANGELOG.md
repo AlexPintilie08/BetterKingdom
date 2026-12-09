@@ -11,11 +11,12 @@
 ### Changed
 
 - AutoDeposit now leaves up to 200 coins in the player's wallet; the coin visual scale remains calibrated against 500 coins, so the economic threshold change does not resize coins.
+- AutoBuy schedules all three professions in round-robin order and continues within the same evaluation when a shop is full, busy, unavailable or unaffordable. The default check interval is 0.5 seconds, the minimum is 0.1 seconds, and a fully confirmed purchase schedules reevaluation after 0.05 seconds. Planning reuses scene data and native payments remain serial.
 
 ### Added
 
 - AutoDeposit transfers only the exact player-coin surplus above 200 into the native Banker. Gems and player progress are preserved; bank resolution failure leaves the wallet untouched.
-- AutoBanker uses strict recruitment order: usable farm plots, Builders up to 100, then unreserved Peasants for Archers. Pending native tools and transactions reserve population.
+- AutoBanker derives Farmer demand from usable plots, targets 100 Builders by default, and uses the remaining unreserved Peasants for Archers. Each outstanding tool or pending purchase reserves one Peasant.
 - AutoBanker retains island-day spending totals for diagnostics, with no daily spend gate. Native reserve, stock capacity, serial transaction confirmation and persistence checks remain active.
 - VillageHUD shows available villagers, Farmers / plots, Builders / 100, Archers with Knight followers, shop tools, wallet/bank totals and automation states in its pixel-text layout.
 - Frame-scoped shared Unity scene scans reduce repeated queries and use unsorted Unity 6 APIs on the macOS Mono build.

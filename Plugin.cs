@@ -97,8 +97,8 @@ namespace BetterKingdom.Collectors
             EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while reserve, population, persistence, and world-authority checks pass.");
             AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", false, "Optional diagnostic safety mode: permit at most one confirmed native tool purchase per campaign. Disabled by default so serial purchases can satisfy current population deficits.");
             BankReserve = Config.Bind("AutoBanker", "BankReserve", 200, "Minimum native Banker balance to preserve before any automated purchase.");
-            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder target; native Workers are recruited to 100 after usable farm plots are staffed.");
-            AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 20f, "Minimum interval between native state scans; runtime clamps routine checks to at least 10 seconds and schedules a short recheck after a confirmed purchase.");
+            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder population target for automatic Hammer purchases.");
+            AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 0.5f, "Routine AutoBuy check interval in seconds with a minimum of 0.1. A fully confirmed purchase schedules the next evaluation after 0.05 seconds.");
             DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets, reserve, bank availability, and spend diagnostics to the BepInEx log.");
             EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 200-coin player limit, with coin visuals retaining their fixed 500-coin calibration.");
             EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 200 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
@@ -271,7 +271,7 @@ namespace BetterKingdom.Collectors
             Log.LogInfo("Better Kingdom 2.0.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
-                    ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled in serial multi-purchase mode")
+                    ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
                     : "disabled") +
                 "; vanilla shops remain untouched; native wallet technical capacity=" +
                 (EnableExtendedPlayerBag.Value && PlayerBagCapacityRuntimeTypeReady ? PlayerBagCapacityValue.Value.ToString() : "disabled") +
@@ -351,6 +351,7 @@ namespace BetterKingdom.Collectors
 
         public override bool Unload()
         {
+            SmokeLog?.Flush();
             try { PlayerBagCapacity.RestoreAll(); }
             catch (Exception ex) { Log.LogWarning("Player wallet capacity restoration failed: " + ex.GetType().Name); }
             try { AutoDeposit.Reset(); }

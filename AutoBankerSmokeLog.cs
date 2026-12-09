@@ -2,13 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace BetterKingdom.Collectors
 {
     internal sealed class AutoBankerSmokeLog
     {
         internal const int DefaultMaxBytes = 8 * 1024 * 1024;
+        private const float DiagnosticSampleInterval = 1f;
+        private static readonly Encoding Utf8 = new UTF8Encoding(false);
+        private static readonly int NewLineSize = Utf8.GetByteCount(Environment.NewLine);
         private static readonly string[] EvaluationPoints =
         {
             "SMOKE-004", "SMOKE-005", "SMOKE-006", "SMOKE-007", "SMOKE-008", "SMOKE-009",
@@ -16,17 +18,30 @@ namespace BetterKingdom.Collectors
             "SMOKE-016", "SMOKE-017", "SMOKE-018", "SMOKE-019", "SMOKE-020", "SMOKE-021",
             "SMOKE-022", "SMOKE-023", "SMOKE-024", "SMOKE-025", "SMOKE-026", "SMOKE-027", "SMOKE-028", "SMOKE-029"
         };
+        private static readonly string[] SummaryKeys =
+        {
+            "Plugin", "AutoBanker", "AutomaticPurchases", "OnePurchaseTestMode", "Scene", "Island", "GameDay",
+            "WorldReady", "GameTime", "PersistenceReady", "SinglePlayer", "WorldAuthority", "Bank", "BankSource",
+            "BankReserve", "DailySpendDiagnostics", "SpendableCoins", "PlayerWallet", "Peasants", "Farmers",
+            "Builders", "Archers", "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase",
+            "BlockingReason", "LastTransaction"
+        };
 
         private readonly object _sync = new object();
         private readonly StringBuilder _buffer = new StringBuilder();
         private readonly Dictionary<string, string> _lastPointState = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _summary = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly HashSet<string> _seenThisCycle = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DateTime> _routineErrorTimes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly Action<string> _onFailure;
         private readonly int _maxBytes;
         private string _path;
         private string _sessionId;
         private DateTime _lastFlushUtc;
+        private int _bufferBytes;
+        private float _nextDiagnosticSample;
+        private bool _cycleRunning;
+        private bool _sampleCycle = true;
         private bool _disabled;
 
         internal AutoBankerSmokeLog(string pluginDirectory, Action<string> onFailure = null, int maxBytes = DefaultMaxBytes)
@@ -79,44 +94,57 @@ namespace BetterKingdom.Collectors
                     TrimFileIfNeeded();
                     _sessionId = Guid.NewGuid().ToString("N");
                     _lastFlushUtc = DateTime.UtcNow;
-                    _buffer.AppendLine("============================================================");
-                    _buffer.AppendLine(Format("[INFO]", "Session start; SessionId=" + _sessionId + "; Plugin=BetterKingdom " + version + "; GameDay=UNKNOWN"));
-                    _buffer.AppendLine(Format("[INFO]", "Diagnostics file initialized; max size=" + _maxBytes + " bytes."));
+                    AppendLocked("============================================================");
+                    AppendLocked(Format("[INFO]", "Session start; SessionId=" + _sessionId + "; Plugin=BetterKingdom " + version + "; GameDay=UNKNOWN"));
+                    AppendLocked(Format("[INFO]", "Diagnostics file initialized; max size=" + _maxBytes + " bytes."));
                     FlushCore();
                 }
                 catch (Exception ex) { Disable("session initialization failed: " + ex.GetType().Name + ": " + ex.Message); }
             }
         }
 
-        internal void BeginCycle()
+        internal void BeginCycle(float? unscaledTime = null)
         {
-            lock (_sync) _seenThisCycle.Clear();
+            lock (_sync)
+            {
+                _cycleRunning = true;
+                _sampleCycle = !unscaledTime.HasValue || unscaledTime.Value >= _nextDiagnosticSample;
+                if (!_sampleCycle) return;
+                if (unscaledTime.HasValue)
+                    _nextDiagnosticSample = unscaledTime.Value + DiagnosticSampleInterval;
+                _seenThisCycle.Clear();
+            }
         }
 
         internal void Point(string id, string state, string detail, string transactionId = null, bool flush = false)
         {
             if (string.IsNullOrWhiteSpace(id)) return;
-            state = NormalizeState(state);
-            detail = Clean(detail);
             lock (_sync)
             {
                 if (_disabled) return;
-                if (IsEvaluationPoint(id)) _seenThisCycle.Add(id);
+                bool transaction = !string.IsNullOrEmpty(transactionId);
+                if (_cycleRunning && !_sampleCycle && !transaction && !flush) return;
+                state = NormalizeState(state);
+                detail = Clean(detail);
+                if (_cycleRunning && _sampleCycle && IsEvaluationPoint(id)) _seenThisCycle.Add(id);
                 string signature = state + "|" + detail + "|" + (transactionId ?? string.Empty);
                 string previous;
                 if (_lastPointState.TryGetValue(id, out previous) && previous == signature) return;
                 _lastPointState[id] = signature;
                 string tx = string.IsNullOrEmpty(transactionId) ? string.Empty : " TX=" + transactionId;
                 AppendLocked(Format("[" + state + "]", "[" + id + "]" + tx + " " + detail));
-                if (flush) FlushCore();
+                // Transaction outcomes stay in the log. Only failures need an
+                // immediate diagnostic write because the ledger is persisted separately.
+                if (flush && (!transaction || state == "FAIL" || state == "UNKNOWN")) FlushCore();
             }
         }
 
-        internal void Info(string detail, string transactionId = null, bool flush = false)
+        internal void Info(string detail, string transactionId = null, bool flush = false, bool always = false)
         {
             lock (_sync)
             {
                 if (_disabled) return;
+                if (_cycleRunning && !_sampleCycle && !always && !flush && string.IsNullOrEmpty(transactionId)) return;
                 string tx = string.IsNullOrEmpty(transactionId) ? string.Empty : " TX=" + transactionId;
                 AppendLocked(Format("[INFO]", tx + " " + Clean(detail)));
                 if (flush) FlushCore();
@@ -139,6 +167,7 @@ namespace BetterKingdom.Collectors
             lock (_sync)
             {
                 if (_disabled) return;
+                if (string.IsNullOrEmpty(transactionId) && !ShouldReportRoutineError(detail, exception)) return;
                 string tx = string.IsNullOrEmpty(transactionId) ? string.Empty : " TX=" + transactionId;
                 AppendLocked(Format("[ERROR]", tx + " " + Clean(detail)));
                 if (exception != null) AppendLocked(Format("[ERROR]", tx + " Exception=" + Clean(exception.ToString())));
@@ -168,20 +197,13 @@ namespace BetterKingdom.Collectors
         {
             lock (_sync)
             {
-                if (_disabled) return;
+                if (_disabled || !_sampleCycle) return;
                 AppendLocked(Format("[INFO]", "========== AUTOBANKER DIAGNOSTIC =========="));
-                string[] order =
-                {
-                    "Plugin", "AutoBanker", "AutomaticPurchases", "OnePurchaseTestMode", "Scene", "Island", "GameDay",
-                    "WorldReady", "PersistenceReady", "SinglePlayer", "WorldAuthority", "Bank", "BankReserve",
-                    "SpendableCoins", "DailySpendDiagnostics", "PlayerWallet", "Peasants", "Farmers", "Builders", "Archers",
-                    "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase", "BlockingReason", "LastTransaction"
-                };
-                for (int i = 0; i < order.Length; i++)
+                foreach (string key in SummaryKeys)
                 {
                     string value;
-                    if (!_summary.TryGetValue(order[i], out value)) value = "UNKNOWN";
-                    AppendLocked(Format("[INFO]", order[i] + ": " + value));
+                    if (!_summary.TryGetValue(key, out value)) value = "UNKNOWN";
+                    AppendLocked(Format("[INFO]", key + ": " + value));
                 }
                 AppendLocked(Format("[INFO]", "============================================"));
                 FlushCore();
@@ -192,13 +214,14 @@ namespace BetterKingdom.Collectors
         {
             lock (_sync)
             {
-                if (_disabled) return;
-                string cause = string.IsNullOrEmpty(blockingReason) ? "later purchase stages were not reached in this evaluation" : blockingReason;
-                for (int i = 0; i < EvaluationPoints.Length; i++)
+                try
                 {
-                    string id = EvaluationPoints[i];
-                    if (!_seenThisCycle.Contains(id)) Point(id, "SKIP", cause);
+                    if (_disabled || !_sampleCycle) return;
+                    string cause = string.IsNullOrEmpty(blockingReason) ? "later purchase stages were not reached in this evaluation" : blockingReason;
+                    foreach (string id in EvaluationPoints)
+                        if (!_seenThisCycle.Contains(id)) Point(id, "SKIP", cause);
                 }
+                finally { _cycleRunning = false; }
             }
         }
 
@@ -207,8 +230,7 @@ namespace BetterKingdom.Collectors
             lock (_sync)
             {
                 if (_disabled || _buffer.Length == 0 || (DateTime.UtcNow - _lastFlushUtc).TotalSeconds < 5d) return;
-                try { FlushCore(); }
-                catch (Exception ex) { Disable("periodic flush failed: " + ex.GetType().Name + ": " + ex.Message); }
+                FlushCore();
             }
         }
 
@@ -217,8 +239,7 @@ namespace BetterKingdom.Collectors
             lock (_sync)
             {
                 if (_disabled) return;
-                try { FlushCore(); }
-                catch (Exception ex) { Disable("flush failed: " + ex.GetType().Name + ": " + ex.Message); }
+                FlushCore();
             }
         }
 
@@ -295,52 +316,69 @@ namespace BetterKingdom.Collectors
             return "AUTOMATION_BLOCKED";
         }
 
+        private bool ShouldReportRoutineError(string detail, Exception exception)
+        {
+            string key = detail + "|" + exception?.GetType().FullName + "|" + exception?.Message;
+            DateTime now = DateTime.UtcNow;
+            bool known = _routineErrorTimes.TryGetValue(key, out DateTime previous);
+            if (known && (now - previous).TotalSeconds < 5d) return false;
+            if (!known && _routineErrorTimes.Count >= 64)
+                _routineErrorTimes.Clear();
+            _routineErrorTimes[key] = now;
+            return true;
+        }
+
         private void AppendLocked(string line)
         {
-            if (_buffer.Length > 0 && _buffer[_buffer.Length - 1] != '\n') _buffer.AppendLine();
             int lineLimit = Math.Max(1024, _maxBytes / 4);
-            if (Encoding.UTF8.GetByteCount(line) > lineLimit)
+            int lineBytes = Utf8.GetByteCount(line);
+            if (lineBytes > lineLimit)
             {
                 int keepChars = Math.Max(512, lineLimit / 3);
                 line = line.Substring(0, Math.Min(keepChars, line.Length)) + " [line truncated to respect diagnostic size limit]";
+                lineBytes = Utf8.GetByteCount(line);
             }
             _buffer.AppendLine(line);
-            int bufferLimit = Math.Max(2048, _maxBytes / 3);
-            if (Encoding.UTF8.GetByteCount(_buffer.ToString()) > bufferLimit)
-            {
-                string content = _buffer.ToString();
-                int start = Math.Max(0, content.Length - Math.Max(1024, _maxBytes / 4));
-                int newline = content.IndexOf('\n', start);
-                if (newline >= 0) start = newline + 1;
-                _buffer.Clear();
-                _buffer.Append(Format("[WARN]", "Buffered earlier diagnostics trimmed to respect file size limit.")).AppendLine();
-                _buffer.Append(content.Substring(start));
-            }
+            _bufferBytes += lineBytes + NewLineSize;
+            if (_bufferBytes <= Math.Max(2048, _maxBytes / 3)) return;
+
+            string content = _buffer.ToString();
+            int start = Math.Max(0, content.Length - Math.Max(1024, _maxBytes / 4));
+            int newline = content.IndexOf('\n', start);
+            if (newline >= 0) start = newline + 1;
+            _buffer.Clear();
+            _buffer.AppendLine(Format("[WARN]", "Buffered earlier diagnostics trimmed to respect file size limit."));
+            _buffer.Append(content, start, content.Length - start);
+            _bufferBytes = Utf8.GetByteCount(_buffer.ToString());
         }
 
         private void FlushCore()
         {
-            if (_buffer.Length == 0) return;
-            TrimFileIfNeeded();
-            File.AppendAllText(_path, _buffer.ToString(), new UTF8Encoding(false));
-            _buffer.Clear();
-            _lastFlushUtc = DateTime.UtcNow;
+            if (_disabled || _bufferBytes == 0) return;
+            try
+            {
+                TrimFileIfNeeded();
+                File.AppendAllText(_path, _buffer.ToString(), Utf8);
+                _buffer.Clear();
+                _bufferBytes = 0;
+                _lastFlushUtc = DateTime.UtcNow;
+            }
+            catch (Exception ex) { Disable("flush failed: " + ex.GetType().Name + ": " + ex.Message); }
         }
 
         private void TrimFileIfNeeded()
         {
             if (!File.Exists(_path)) return;
             FileInfo info = new FileInfo(_path);
-            int pendingBytes = Encoding.UTF8.GetByteCount(_buffer.ToString());
-            if (info.Length + pendingBytes <= _maxBytes) return;
+            if (info.Length + _bufferBytes <= _maxBytes) return;
             byte[] bytes = File.ReadAllBytes(_path);
-            int retain = Math.Max(1024, _maxBytes / 2);
+            string marker = Format("[WARN]", "Earlier diagnostics trimmed to keep the file below its size limit.") + Environment.NewLine;
+            int retain = Math.Max(0, Math.Min(_maxBytes / 2, _maxBytes - _bufferBytes - Utf8.GetByteCount(marker)));
             int start = Math.Max(0, bytes.Length - retain);
             while (start < bytes.Length && bytes[start] != (byte)'\n') start++;
             if (start < bytes.Length) start++;
-            string tail = Encoding.UTF8.GetString(bytes, start, bytes.Length - start);
-            string marker = Format("[WARN]", "Earlier diagnostics trimmed to keep the file below its size limit.") + Environment.NewLine;
-            File.WriteAllText(_path, marker + tail, new UTF8Encoding(false));
+            string tail = Utf8.GetString(bytes, start, bytes.Length - start);
+            File.WriteAllText(_path, marker + tail, Utf8);
         }
 
         private void Disable(string reason)

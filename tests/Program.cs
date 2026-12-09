@@ -126,13 +126,13 @@ internal static class Program
             scanCache.Contains("FindObjectsSortMode.None", StringComparison.Ordinal) &&
             scanCache.Contains("FrameSnapshots.TryGetValue", StringComparison.Ordinal) &&
             banker.Contains("UnityObjectScanCache.FindObjects<Droppable>", StringComparison.Ordinal) &&
-            banker.Contains("UnityObjectScanCache.Invalidate();", StringComparison.Ordinal) &&
+            banker.Contains("UnityObjectScanCache.Invalidate<Droppable>();", StringComparison.Ordinal) &&
             bankResolver.Contains("UnityObjectScanCache.FindObjects<Banker>", StringComparison.Ordinal) &&
             hud.Contains("UnityObjectScanCache.FindObjects<Peasant>", StringComparison.Ordinal) &&
             !banker.Contains("Object.FindObjectsOfType", StringComparison.Ordinal) &&
             !bankResolver.Contains("Object.FindObjectsOfType", StringComparison.Ordinal) &&
             !hud.Contains("Object.FindObjectsOfType", StringComparison.Ordinal),
-            "active scene scans share one frame snapshot and refresh after a native purchase without deprecated sorting scans");
+            "active scene scans share a per-frame snapshot and refresh only native Droppable stock after payment");
         True(wallHistory.Contains("_targetResolutionAttempted", StringComparison.Ordinal) &&
             wallHistory.Contains("Plugin.DiagnosticsRunWallIntegrity", StringComparison.Ordinal),
             "wall-integrity reflection target is cached and its Harmony path is isolated");
@@ -924,35 +924,40 @@ internal static class Program
 
     private static void AutoBankerPlanningRules()
     {
-        AutoBankerPurchasePlan plan = AutoBankerRules.SelectNextPriority(
-            0, 3, 0, 0, 100, 0, 0, 0);
-        Equal(AutoBankerPurchaseKind.Farmer, plan.Kind, "Farmers have first purchase priority");
+        AutoBankerPurchaseKind farmer = AutoBankerPurchaseKind.Farmer;
+        AutoBankerPurchaseKind worker = AutoBankerPurchaseKind.Worker;
+        AutoBankerPurchaseKind archer = AutoBankerPurchaseKind.Archer;
+        int farmerUnavailable = 1 << (int)farmer;
+        int workerUnavailable = 1 << (int)worker;
+        int archerUnavailable = 1 << (int)archer;
+
+        int farmerDeficit = AutoBankerRules.Deficit(3, 0, 0);
+        int workerDeficit = AutoBankerRules.Deficit(100, 20, 0);
+        AutoBankerPurchasePlan plan = AutoBankerRules.SelectNextRoundRobin(farmer, farmerDeficit, workerDeficit, 100, 0);
+        Equal(farmer, plan.Kind, "the rotation starts at the requested profession");
         Equal(3, plan.Deficit, "Farmer deficit uses usable plots");
 
-        plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 1, 20, 100, 0, 0, 1);
-        Equal(AutoBankerPurchaseKind.Worker, plan.Kind, "Workers follow only after Farmers including outstanding Scythes are covered");
+        plan = AutoBankerRules.SelectNextRoundRobin(AutoBankerRules.NextProfession(plan.Kind), farmerDeficit, workerDeficit, 99, 0);
+        Equal(worker, plan.Kind, "Workers take the next turn with Farmer demand still outstanding");
         Equal(80, plan.Deficit, "Worker target deficit is exact");
 
-        plan = AutoBankerRules.SelectNextPriority(
-            2, 3, 1, 20, 100, 0, 0, 1);
-        Equal(AutoBankerPurchaseKind.Worker, plan.Kind, "an unclaimed Scythe satisfies the remaining Farmer slot before the next profession is considered");
-        Equal(80, plan.Deficit, "outstanding tools are subtracted before selecting a lower-priority profession");
-
-        plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 0, 100, 100, 0, 20, 3);
-        Equal(AutoBankerPurchaseKind.Archer, plan.Kind, "Archers are third priority after both earlier targets");
+        int unreservedPeasants = AutoBankerRules.GetUnreservedPeasants(20, 3);
+        plan = AutoBankerRules.SelectNextRoundRobin(AutoBankerRules.NextProfession(plan.Kind), farmerDeficit, workerDeficit, unreservedPeasants, 0);
+        Equal(archer, plan.Kind, "Archers take their turn while the other professions still have demand");
         Equal(17, plan.Deficit, "unlimited Archer demand is the available Peasant count after outstanding tools");
+        Equal(farmer, AutoBankerRules.NextProfession(archer), "the rotation wraps from Archer to Farmer");
 
-        plan = AutoBankerRules.SelectNextPriority(
-            3, 3, 0, 100, 100, 0, 0, 0);
+        int coveredFarmDeficit = AutoBankerRules.Deficit(3, 2, 1);
+        plan = AutoBankerRules.SelectNextRoundRobin(farmer, coveredFarmDeficit, workerDeficit, 100, 0);
+        Equal(worker, plan.Kind, "an unclaimed Scythe covers the remaining Farmer slot");
+        plan = AutoBankerRules.SelectNextRoundRobin(farmer, farmerDeficit, workerDeficit, 0, 0);
         Equal(AutoBankerPurchaseKind.None, plan.Kind, "no purchase is planned without an unreserved Peasant");
-        plan = AutoBankerRules.SelectNextPriority(3, 3, 0, 100, 100, 0, 1000000, 0);
+        plan = AutoBankerRules.SelectNextRoundRobin(archer, 0, 0, 1000000, 0);
         Equal(1000000, plan.Deficit, "Archer recruitment is explicitly unlimited and follows the actual available population");
-        plan = AutoBankerRules.SelectNextPriority(
-            0, 3, 0, 0, 100, 0, 100, 0, 1 << (int)AutoBankerPurchaseKind.Farmer);
-        Equal(AutoBankerPurchaseKind.None, plan.Kind,
-            "an unavailable Farmer shop holds the strict priority queue instead of recruiting Builders or Archers");
+        plan = AutoBankerRules.SelectNextRoundRobin(farmer, farmerDeficit, workerDeficit, 100, farmerUnavailable | workerUnavailable);
+        Equal(archer, plan.Kind, "the scheduler continues past two unavailable professions");
+        plan = AutoBankerRules.SelectNextRoundRobin(farmer, farmerDeficit, workerDeficit, 100, farmerUnavailable | workerUnavailable | archerUnavailable);
+        Equal(AutoBankerPurchaseKind.None, plan.Kind, "three unavailable shops leave no eligible purchase");
         Equal(0, AutoBankerRules.Deficit(100, int.MaxValue, 0), "excess NPCs do not overflow deficit math");
         Equal(int.MaxValue, AutoBankerRules.TotalDeficit(int.MaxValue, int.MaxValue, 1),
             "aggregated target deficit saturates instead of overflowing");
@@ -1004,24 +1009,29 @@ internal static class Program
         Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(3, 3, 0, 4, 0, 300, 200, 4),
             "purchases remain eligible after any previously recorded same-day spend");
 
-        int idlePeasants = 4;
-        int unclaimedScythes = 0;
-        AutoBankerPurchasePlan mixedProfessionPlan = AutoBankerRules.SelectNextPriority(
-            0, 3, unclaimedScythes, 0, 100, 0, idlePeasants, unclaimedScythes);
-        Equal(AutoBankerPurchaseKind.Farmer, mixedProfessionPlan.Kind,
-            "a four-Peasant population first allocates tools to the three-Farmer target");
-        Equal(3, AutoBankerRules.GetMaximumBatchPurchaseCount(mixedProfessionPlan.Deficit,
-            idlePeasants, 0, 4, 0, 250, 200, 4), "three Scythes are planned for three free farm plots");
-        unclaimedScythes = 3;
-        mixedProfessionPlan = AutoBankerRules.SelectNextPriority(
-            0, 3, unclaimedScythes, 0, 100, 0, idlePeasants, unclaimedScythes);
-        Equal(AutoBankerPurchaseKind.Worker, mixedProfessionPlan.Kind,
-            "after three outstanding Scythes cover the Farmer target, Workers become next priority");
-        Equal(1, AutoBankerRules.GetMaximumBatchPurchaseCount(mixedProfessionPlan.Deficit,
-            idlePeasants, unclaimedScythes, 4, 0, 238, 200, 3),
-            "the fourth Peasant can be reserved for one Hammer while three await Scythes");
-        Equal(0, AutoBankerRules.GetUnreservedPeasants(idlePeasants, 4),
-            "four pending tools cannot reserve more than the four available Peasants");
+        const int idlePeasants = 4;
+        int mixedBank = 250;
+        int[] mixedOutstanding = new int[4];
+        AutoBankerPurchaseKind nextProfession = farmer;
+        foreach (AutoBankerPurchaseKind expectedProfession in new[] { farmer, worker, archer, farmer })
+        {
+            int outstanding = mixedOutstanding[(int)farmer] + mixedOutstanding[(int)worker] + mixedOutstanding[(int)archer];
+            AutoBankerPurchasePlan mixedProfessionPlan = AutoBankerRules.SelectNextRoundRobin(nextProfession,
+                AutoBankerRules.Deficit(3, 0, mixedOutstanding[(int)farmer]),
+                AutoBankerRules.Deficit(100, 0, mixedOutstanding[(int)worker]),
+                AutoBankerRules.GetUnreservedPeasants(idlePeasants, outstanding), 0);
+            Equal(expectedProfession, mixedProfessionPlan.Kind, "confirmed tools advance the rotation before any NPC picks up a tool");
+            int price = expectedProfession == farmer ? 4 : expectedProfession == worker ? 3 : 2;
+            True(AutoBankerRules.TryCalculateBankDebit(mixedBank, 200, price, out int bankAfter),
+                "each mixed-profession tool fits above the bank reserve");
+            mixedBank = bankAfter;
+            mixedOutstanding[(int)expectedProfession]++;
+            nextProfession = AutoBankerRules.NextProfession(expectedProfession);
+        }
+        Equal(237, mixedBank, "mixed purchases debit the actual costs");
+        Equal(0, AutoBankerRules.GetUnreservedPeasants(idlePeasants,
+            mixedOutstanding[(int)farmer] + mixedOutstanding[(int)worker] + mixedOutstanding[(int)archer]),
+            "four pending tools reserve the four available Peasants");
 
         int simulatedBank = 250;
         int simulatedOutstanding = 0;
@@ -1040,12 +1050,9 @@ internal static class Program
         Equal(12, 250 - simulatedBank, "three confirmed Scythes ledger exactly twelve coins");
         Equal(3, simulatedOutstanding, "three confirmed purchases reserve three Peasants until pickup");
 
-        AutoBankerPurchasePlan skippedFullFarmerShop = AutoBankerRules.SelectNextPriority(
-            0, 3, 0, 0, 100, 0, 4, 0, 1 << (int)AutoBankerPurchaseKind.Farmer);
-        Equal(AutoBankerPurchaseKind.None, skippedFullFarmerShop.Kind,
-            "a full higher-priority Farmer shop blocks lower-priority recruitment");
-        True(AutoBankerRules.IsTemporaryShopUnavailable("SHOP_BUSY"), "a human-busy native shop is classified as temporarily unavailable");
-        True(!AutoBankerRules.IsTemporaryShopUnavailable("SHOP_AMBIGUOUS"), "ambiguous native shops fail closed instead of being skipped");
+        AutoBankerPurchasePlan skippedFullFarmerShop = AutoBankerRules.SelectNextRoundRobin(
+            farmer, 3, 100, 4, farmerUnavailable);
+        Equal(worker, skippedFullFarmerShop.Kind, "a full Farmer shop leaves Workers eligible in the same scan");
 
         True(!AutoBankerRules.CanStartPurchase(false, false, true, true, 300, 200, 4),
             "missing payment bridge blocks spending even when all balances permit it");
@@ -1156,16 +1163,15 @@ internal static class Program
         True(source.Contains("completed.TestPurchaseCompleted = onePurchaseTestMode || pendingLedger.TestPurchaseCompleted", StringComparison.Ordinal),
             "multi-purchase mode preserves prior latch history without relatching each purchase");
         True(!source.Contains("CanStartSequentialToolPurchase", StringComparison.Ordinal) &&
-            source.Contains("GetUnreservedPeasants(eligiblePeasants, allOutstandingTools)", StringComparison.Ordinal) &&
+            source.Contains("GetUnreservedPeasants(", StringComparison.Ordinal) &&
             source.Contains("GetMaximumBatchPurchaseCount", StringComparison.Ordinal),
             "batch planning subtracts outstanding tools from idle Peasants without waiting for pickup");
-        True(source.Contains("TryCountUnclaimedNativeTools(out outstandingScythes, out outstandingHammers, out outstandingBows", StringComparison.Ordinal) &&
-            source.Contains("farmers, farmerTarget, outstandingScythes", StringComparison.Ordinal) &&
-            source.Contains("workers, workerTarget, outstandingHammers", StringComparison.Ordinal) &&
-            source.Contains("eligiblePeasants, allOutstandingTools", StringComparison.Ordinal) &&
-            !source.Contains("ArcherTarget", StringComparison.Ordinal) &&
-            source.Contains("all native unclaimed tools=\" + allOutstandingTools", StringComparison.Ordinal),
-            "priority planning subtracts all observed unclaimed Scythes, Hammers, and Bows and reserves available Peasants");
+        True(source.Contains("SelectNextRoundRobin(", StringComparison.Ordinal) &&
+            source.Contains("NextProfession(", StringComparison.Ordinal) &&
+            source.Contains("TryCountUnclaimedNativeTools(", StringComparison.Ordinal) &&
+            source.Contains("TryGetPlanningShopStock(", StringComparison.Ordinal) &&
+            !source.Contains("ArcherTarget", StringComparison.Ordinal),
+            "round-robin planning uses shared native stock and places no numeric target on Archers");
         True(source.Contains("shop.CanPay(player)", StringComparison.Ordinal) &&
             source.Contains("shop.Pay();", StringComparison.Ordinal) &&
             source.Contains("shop.add_OnItemBought(nativeHandler)", StringComparison.Ordinal),
@@ -1189,7 +1195,7 @@ internal static class Program
             source.Contains("SetSummary(\"Bank\", GameAccess.Read<int>(banker, \"_stashedCoins\"))", StringComparison.Ordinal),
             "confirmed purchase diagnostics use post-transaction balance readbacks");
         True(source.Contains("_nextCheck = Time.unscaledTime + BatchTransactionCooldownSeconds", StringComparison.Ordinal) &&
-            source.Contains("private const float BatchTransactionCooldownSeconds = 0.35f", StringComparison.Ordinal) &&
+            source.Contains("private const float BatchTransactionCooldownSeconds = 0.05f", StringComparison.Ordinal) &&
             source.Contains("AUTOBANKER BATCH START", StringComparison.Ordinal) &&
             source.Contains("AUTOBANKER BATCH PURCHASE", StringComparison.Ordinal) &&
             source.Contains("AUTOBANKER BATCH COMPLETE", StringComparison.Ordinal),
@@ -1198,14 +1204,17 @@ internal static class Program
             source.Contains("shopSlotsAvailable == 0", StringComparison.Ordinal),
             "native shop capacity uses active linked stock rather than maxItems as free slots");
         True(source.Contains("_activeTransactionId != null", StringComparison.Ordinal) &&
-            source.Contains("TryCountAvailablePeasants(out eligiblePeasants)", StringComparison.Ordinal),
-            "the next serial transaction requires no active AutoBanker transaction and a fresh Peasant scan");
+            source.Contains("TryCountAvailablePeasants(", StringComparison.Ordinal),
+            "serial transactions guard active payment state and track the available Peasant population");
         True(CountOccurrences(source, "shop.Pay();") == 1 &&
             source.Contains("if (_batchActive && !_purchaseConfirmedThisTick)\n                    CompleteBatch", StringComparison.Ordinal),
             "each update issues at most one native Pay and closes a batch when the next serialized step cannot proceed");
-        True(source.Contains("if (HasHumanTransaction(shop))", StringComparison.Ordinal) &&
-            source.Contains("TryCountUnclaimedNativeTools(out outstandingScythes", StringComparison.Ordinal),
-            "manual shop activity and all profession stock are rescanned before each subsequent batch transaction");
+        True(source.Contains("TryGetPlanningShopStock(", StringComparison.Ordinal) &&
+            transaction.Contains("TryCountUnclaimedToolsForShop(", StringComparison.Ordinal),
+            "candidate selection reuses stock and native payment checks fresh selected-shop counts");
+        True(transaction.Contains("tryAnotherShop", StringComparison.Ordinal) &&
+            transaction.Contains("RollbackBeforePay(", StringComparison.Ordinal),
+            "a rejected CanPay can continue only after handling the temporary wallet and bank reservation");
         True(source.Contains("if (HasHumanTransaction(shop))", StringComparison.Ordinal),
             "automatic purchase revalidates shop idleness immediately before starting its transaction");
     }

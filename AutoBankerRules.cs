@@ -28,28 +28,30 @@ namespace BetterKingdom.Collectors
             return deficit <= 0 ? 0 : deficit > int.MaxValue ? int.MaxValue : (int)deficit;
         }
 
-        internal static AutoBankerPurchasePlan SelectNextPriority(
-            int farmers, int farmPlots, int outstandingScythes,
-            int workers, int workerTarget, int outstandingHammers,
-            int availablePeasants, int allOutstandingTools,
+        internal static AutoBankerPurchasePlan SelectNextRoundRobin(
+            AutoBankerPurchaseKind start, int farmerDeficit, int workerDeficit, int unreservedPeasants,
             int unavailableShopMask = 0)
         {
-            int deficit = Deficit(farmPlots, farmers, outstandingScythes);
-            if (deficit > 0)
-                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Farmer)
-                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
-                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Farmer, deficit);
-            deficit = Deficit(workerTarget, workers, outstandingHammers);
-            if (deficit > 0)
-                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Worker)
-                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
-                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Worker, deficit);
-            deficit = GetUnreservedPeasants(availablePeasants, allOutstandingTools);
-            if (deficit > 0)
-                return IsShopUnavailable(unavailableShopMask, AutoBankerPurchaseKind.Archer)
-                    ? new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0)
-                    : new AutoBankerPurchasePlan(AutoBankerPurchaseKind.Archer, deficit);
-            return new AutoBankerPurchasePlan(AutoBankerPurchaseKind.None, 0);
+            if (unreservedPeasants <= 0) return default(AutoBankerPurchasePlan);
+            AutoBankerPurchaseKind kind = start == AutoBankerPurchaseKind.None ? AutoBankerPurchaseKind.Farmer : start;
+            for (int i = 0; i < 3; i++, kind = NextProfession(kind))
+            {
+                if (IsShopUnavailable(unavailableShopMask, kind)) continue;
+                int deficit = kind == AutoBankerPurchaseKind.Farmer ? farmerDeficit :
+                    kind == AutoBankerPurchaseKind.Worker ? workerDeficit : unreservedPeasants;
+                if (deficit > 0) return new AutoBankerPurchasePlan(kind, deficit);
+            }
+            return default(AutoBankerPurchasePlan);
+        }
+
+        internal static AutoBankerPurchaseKind NextProfession(AutoBankerPurchaseKind kind)
+        {
+            switch (kind)
+            {
+                case AutoBankerPurchaseKind.Farmer: return AutoBankerPurchaseKind.Worker;
+                case AutoBankerPurchaseKind.Worker: return AutoBankerPurchaseKind.Archer;
+                default: return AutoBankerPurchaseKind.Farmer;
+            }
         }
 
         internal static int GetUnreservedPeasants(int availablePeasants, int allOutstandingTools)
@@ -85,13 +87,6 @@ namespace BetterKingdom.Collectors
             limit = Math.Min(limit, freeShopSlots);
             limit = Math.Min(limit, bankAffordable);
             return limit <= 0 ? 0 : limit > int.MaxValue ? int.MaxValue : (int)limit;
-        }
-
-        internal static bool IsTemporaryShopUnavailable(string reasonCode)
-        {
-            return string.Equals(reasonCode, "SHOP_NOT_FOUND", StringComparison.Ordinal) ||
-                string.Equals(reasonCode, "SHOP_BUSY", StringComparison.Ordinal) ||
-                string.Equals(reasonCode, "SHOP_UNDER_CONSTRUCTION", StringComparison.Ordinal);
         }
 
         internal static bool IsSingleStockItemDelta(int toolsBefore, int toolsAfter,
