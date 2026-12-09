@@ -6,9 +6,13 @@
 
 - BepInEx 5 plugin metadata now uses the valid `System.Version` value `2.0.0`; the package, assembly informational version, and release remain `2.0.0-alpha.1`.
 
+### Changed
+
+- AutoDeposit now leaves up to 200 coins in the player's wallet; the coin visual scale remains calibrated against 500 coins, so the economic threshold change does not resize coins.
+
 ### Added
 
-- AutoDeposit transfers only the exact player-coin surplus above 500 into the native Banker. Gems and player progress are preserved; bank resolution failure leaves the wallet untouched.
+- AutoDeposit transfers only the exact player-coin surplus above 200 into the native Banker. Gems and player progress are preserved; bank resolution failure leaves the wallet untouched.
 - AutoBanker uses strict recruitment order: usable farm plots, Builders up to 100, then unreserved Peasants for Archers. Pending native tools and transactions reserve population.
 - AutoBanker retains island-day spending totals for diagnostics, with no daily spend gate. Native reserve, stock capacity, serial transaction confirmation and persistence checks remain active.
 - VillageHUD shows available villagers, Farmers / plots, Builders / 100, Archers with Knight followers, shop tools, wallet/bank totals and automation states in its pixel-text layout.

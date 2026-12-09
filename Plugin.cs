@@ -100,9 +100,9 @@ namespace BetterKingdom.Collectors
             WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder target; native Workers are recruited to 100 after usable farm plots are staffed.");
             AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 20f, "Minimum interval between native state scans; runtime clamps routine checks to at least 10 seconds and schedules a short recheck after a confirmed purchase.");
             DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets, reserve, bank availability, and spend diagnostics to the BepInEx log.");
-            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 500-coin player limit.");
-            EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 500 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
-            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the normal economic player-coin limit is separately fixed at 500.");
+            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 200-coin player limit, with coin visuals retaining their fixed 500-coin calibration.");
+            EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 200 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
+            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the economic player-coin limit is separately fixed at 200, while coin visuals keep their 500-coin calibration.");
             EnablePerformanceDiagnostics = Config.Bind("Diagnostics", "EnablePerformanceDiagnostics", false,
                 "Opt-in profiler: collect frame percentiles/spikes, subsystem CPU distributions, scan sizes, and main-thread allocations; writes aggregated summaries every 15 seconds.");
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
