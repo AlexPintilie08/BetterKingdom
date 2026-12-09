@@ -83,7 +83,7 @@ namespace BetterKingdom.Collectors
                 }
                 catch (Exception ex)
                 {
-                    directReadReason = "kingdom-banker-read-exception=" + ex.GetType().Name;
+                    directReadReason = "kingdom-banker-read-exception=" + DescribeReadFailure(ex);
                 }
 
                 BankBalanceSource balanceSource;
@@ -150,7 +150,7 @@ namespace BetterKingdom.Collectors
                 catch (Exception ex)
                 {
                     _cachedBanker = null;
-                    _lastSceneScanReason = "active-Banker-scan-exception=" + ex.GetType().Name;
+                    _lastSceneScanReason = "active-Banker-scan-exception=" + DescribeReadFailure(ex) + "; " + directReadReason;
                     reason = _lastSceneScanReason;
                     return false;
                 }
@@ -177,7 +177,7 @@ namespace BetterKingdom.Collectors
             catch (Exception ex)
             {
                 Reset();
-                reason = "live-balance-read-exception=" + ex.GetType().Name;
+                reason = "live-balance-read-exception=" + DescribeReadFailure(ex);
                 return false;
             }
         }
@@ -226,9 +226,15 @@ namespace BetterKingdom.Collectors
             }
             catch (Exception ex)
             {
-                reason = "Banker-read-exception=" + ex.GetType().Name;
+                reason = "Banker._stashedCoins-read-exception=" + DescribeReadFailure(ex);
                 return false;
             }
+        }
+
+        private static string DescribeReadFailure(Exception exception)
+        {
+            Exception cause = exception.GetBaseException();
+            return cause.GetType().Name + ": " + cause.Message;
         }
 
         private static void Cache(Banker banker, int kingdomId, int islandIndex, int sceneHandle)

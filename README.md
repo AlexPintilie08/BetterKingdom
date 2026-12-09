@@ -24,7 +24,7 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | Larger Camps | Included with configurable native camp capacity and interval. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
 | Collector system | Collector AI, shop, bag, economy, NPC, graphics and persistence files remain in the source tree, but are excluded from the main project's explicit Compile list. The integrated shop and standalone prototype are not active features of this DLL. Collector recruitment, purchases, collection and Banker deposits are not provided by v1.9.63. |
-| macOS | `macos-port` targets BepInEx 5.4.23.6 on the installed Mono backend and builds against the local game's managed assemblies. The loader and plugin path are installed; the previous DLL was discovered but rejected because `2.0.0-alpha.1` is not a valid `System.Version`. This correction installs a DLL with metadata `2.0.0`; plugin initialization, Harmony execution and gameplay still await the user's manual launch. |
+| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The last session confirmed plugin startup, the runtime drivers and live bank reads. The current build uses the game's Newtonsoft.Json for the AutoBuy campaign ledger. Deposit and purchase confirmation await manual play. |
 
 ## Build requirements
 

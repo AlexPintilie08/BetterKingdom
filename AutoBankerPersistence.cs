@@ -1,13 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+#if BETTERKINGDOM_MONO
+using System.Globalization;
+using Newtonsoft.Json;
+#else
 using System.Text.Json;
+#endif
 
 namespace BetterKingdom.Collectors
 {
     internal sealed class AutoBankerLedgerStore
     {
-        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { WriteIndented = false };
+        internal const string LedgerNotFound = "No AutoBanker ledger exists.";
         private readonly string _directory;
 
         internal AutoBankerLedgerStore(string directory)
@@ -22,19 +27,23 @@ namespace BetterKingdom.Collectors
             if (!TryPath(campaignKey, out string path) || ledger == null || !ledger.IsValid())
             { error = "Invalid campaign key or AutoBanker ledger."; return false; }
             string temp = path + ".tmp";
+            string operation = "serialize sidecar";
             try
             {
+                string json = LedgerJson.Serialize(ledger);
+                operation = "write temporary sidecar";
                 Directory.CreateDirectory(_directory);
-                File.WriteAllText(temp, JsonSerializer.Serialize(ledger, JsonOptions), new System.Text.UTF8Encoding(false));
+                File.WriteAllText(temp, json, new System.Text.UTF8Encoding(false));
+                operation = "commit sidecar";
                 if (File.Exists(path)) File.Replace(temp, path, null);
                 else File.Move(temp, path);
                 return true;
             }
             catch (Exception ex)
             {
-                error = ex.GetType().Name;
+                error = DescribeFailure(operation, ex);
                 try { if (File.Exists(temp)) File.Delete(temp); }
-                catch (Exception cleanupError) { error += " (temporary file cleanup failed: " + cleanupError.GetType().Name + ")"; }
+                catch (Exception cleanupError) { error += " (" + DescribeFailure("remove temporary sidecar", cleanupError) + ")"; }
                 return false;
             }
         }
@@ -44,15 +53,27 @@ namespace BetterKingdom.Collectors
             ledger = null;
             error = null;
             if (!TryPath(campaignKey, out string path)) { error = "Invalid campaign key."; return false; }
+            string json;
+            try { json = File.ReadAllText(path); }
+            catch (FileNotFoundException) { error = LedgerNotFound; return false; }
+            catch (DirectoryNotFoundException) { error = LedgerNotFound; return false; }
+            catch (Exception ex) { error = DescribeFailure("read sidecar", ex); return false; }
             try
             {
-                if (!File.Exists(path)) { error = "No AutoBanker ledger exists."; return false; }
-                ledger = JsonSerializer.Deserialize<AutoBankerLedger>(File.ReadAllText(path), JsonOptions);
+                ledger = LedgerJson.Deserialize(json);
                 if (ledger == null || !ledger.IsValid())
                 { ledger = null; error = "AutoBanker ledger validation failed."; return false; }
                 return true;
             }
-            catch (Exception ex) { ledger = null; error = ex.GetType().Name; return false; }
+            catch (Exception ex) { ledger = null; error = DescribeFailure("deserialize sidecar", ex); return false; }
+        }
+
+        private static string DescribeFailure(string operation, Exception exception)
+        {
+            string detail = operation + ": " + exception.GetType().Name + ": " + exception.Message;
+            if (exception.InnerException is Exception cause)
+                detail += " (" + cause.GetType().Name + ": " + cause.Message + ")";
+            return detail;
         }
 
         private bool TryPath(string key, out string path)
@@ -63,6 +84,72 @@ namespace BetterKingdom.Collectors
             path = Path.Combine(_directory, "autobanker-" + key + ".json");
             return true;
         }
+    }
+
+    internal static class LedgerJson
+    {
+#if BETTERKINGDOM_MONO
+        // Use the JSON assembly already shipped with the Mono player. Retain the
+        // sidecar property names, primitive token types, and initializer defaults.
+        private static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
+        {
+            Culture = CultureInfo.InvariantCulture,
+            DateParseHandling = DateParseHandling.None,
+            MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
+            TypeNameHandling = TypeNameHandling.None,
+            ObjectCreationHandling = ObjectCreationHandling.Replace,
+            CheckAdditionalContent = true,
+            Converters = { new StrictLedgerValues() }
+        };
+
+        internal static string Serialize(AutoBankerLedger ledger)
+        {
+            using (var output = new StringWriter(CultureInfo.InvariantCulture))
+            {
+                JsonSerializer.Create(Settings).Serialize(output, ledger);
+                return output.ToString();
+            }
+        }
+
+        internal static AutoBankerLedger Deserialize(string json)
+        {
+            using (var input = new StringReader(json))
+            using (var reader = new JsonTextReader(input))
+                return JsonSerializer.Create(Settings).Deserialize<AutoBankerLedger>(reader);
+        }
+
+        private sealed class StrictLedgerValues : JsonConverter
+        {
+            public override bool CanWrite { get { return false; } }
+
+            public override bool CanConvert(Type type)
+            {
+                return type == typeof(int) || type == typeof(float) || type == typeof(bool) || type == typeof(string);
+            }
+
+            public override object ReadJson(JsonReader reader, Type type, object existingValue, JsonSerializer serializer)
+            {
+                JsonToken token = reader.TokenType;
+                if (type == typeof(int) && token == JsonToken.Integer)
+                    return Convert.ToInt32(reader.Value, CultureInfo.InvariantCulture);
+                if (type == typeof(float) && (token == JsonToken.Float || token == JsonToken.Integer))
+                    return Convert.ToSingle(reader.Value, CultureInfo.InvariantCulture);
+                if (type == typeof(bool) && token == JsonToken.Boolean) return reader.Value;
+                if (type == typeof(string) && (token == JsonToken.String || token == JsonToken.Null)) return reader.Value;
+                throw new JsonSerializationException("Unexpected JSON token " + token + " for " + type.Name + " at " + reader.Path + ".");
+            }
+
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+            {
+                throw new NotSupportedException();
+            }
+        }
+#else
+        private static readonly JsonSerializerOptions Options = new JsonSerializerOptions { WriteIndented = false };
+
+        internal static string Serialize(AutoBankerLedger ledger) { return JsonSerializer.Serialize(ledger, Options); }
+        internal static AutoBankerLedger Deserialize(string json) { return JsonSerializer.Deserialize<AutoBankerLedger>(json, Options); }
+#endif
     }
 
     internal sealed class AutoBankerLedger

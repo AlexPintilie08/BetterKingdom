@@ -226,6 +226,7 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogError("Better Kingdom Harmony setup failed: " + ex); }
 
             bool autoBankerRuntimeAttached = false;
+            bool walletRuntimeAttached = false;
             string autoBankerInitializationError = null;
             if ((needsAutoBankerRuntime && AutoBankerRuntimeTypeReady) ||
                 (walletRuntimeRequested && PlayerBagCapacityRuntimeTypeReady) || BetterKingdomRuntimeTypeReady)
@@ -239,7 +240,8 @@ namespace BetterKingdom.Collectors
                         _runtimeRoot.AddComponent<AutoBankerRuntime>();
                         autoBankerRuntimeAttached = true;
                     }
-                    if (walletRuntimeRequested && PlayerBagCapacityRuntimeTypeReady) _runtimeRoot.AddComponent<PlayerBagCapacityRuntime>();
+                    if (walletRuntimeRequested && PlayerBagCapacityRuntimeTypeReady)
+                        walletRuntimeAttached = _runtimeRoot.AddComponent<PlayerBagCapacityRuntime>() != null;
                     if (BetterKingdomRuntimeTypeReady) _runtimeRoot.AddComponent<BetterKingdomRuntime>();
                 }
                 catch (Exception ex)
@@ -258,6 +260,8 @@ namespace BetterKingdom.Collectors
                     ? "AutoBankerRuntime was not requested because AutoBanker.Enabled and EnableAutomaticPurchases are both false."
                     : "AutoBankerRuntime was withheld by Diagnostics.RunAutoBanker=false; restart required to restore it.", true);
 
+            if (EnableAutoDeposit.Value)
+                AutoDeposit.ReportInitialization(walletRuntimeAttached, "betterkingdom.collectors");
             if (EnablePersistence.Value && !AutoBankerPersistence.StorageConfigured)
                 Log.LogWarning("AutoBanker transaction ledger storage could not be configured; automated purchases remain fail-closed.");
             if (walletRuntimeRequested && !PlayerBagCapacityRuntimeTypeReady)

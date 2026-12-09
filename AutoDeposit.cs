@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [HarmonyPatch(typeof(Wallet), nameof(Wallet.SetCurrency))]
+    [HarmonyPatch(typeof(Wallet), nameof(Wallet.SetCurrency), typeof(CurrencyType), typeof(int))]
     internal static class AutoDepositSetCurrencyPatch
     {
         [HarmonyPostfix]
@@ -15,7 +15,7 @@ namespace BetterKingdom.Collectors
         }
     }
 
-    [HarmonyPatch(typeof(Wallet), nameof(Wallet.FastSetCurrency))]
+    [HarmonyPatch(typeof(Wallet), nameof(Wallet.FastSetCurrency), typeof(CurrencyType), typeof(int))]
     internal static class AutoDepositFastSetCurrencyPatch
     {
         [HarmonyPostfix]
@@ -29,7 +29,10 @@ namespace BetterKingdom.Collectors
     {
         private static readonly HashSet<int> BusyWallets = new HashSet<int>();
         private static readonly HashSet<string> ReportedFailures = new HashSet<string>(StringComparer.Ordinal);
+        // CurrencyManager builds AllCurrencyTypes from the same enum.
+        private static readonly CurrencyType[] CurrencyTypes = (CurrencyType[])Enum.GetValues(typeof(CurrencyType));
         private static int _suspensionDepth;
+        private static float _nextSuccessLog;
 
         private sealed class SuspensionLease : IDisposable
         {
@@ -52,17 +55,19 @@ namespace BetterKingdom.Collectors
         {
             if (Plugin.EnableAutoDeposit == null || !Plugin.EnableAutoDeposit.Value ||
                 _suspensionDepth > 0 || !Managers.InstExists) return;
-            try
-            {
-                Managers managers = Managers.Inst;
-                Kingdom kingdom = managers == null ? null : managers.kingdom;
-                Game game = managers == null ? null : managers.game;
-                if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0 ||
-                    !NetworkBigBoss.HasWorldAuth) return;
-                TryTransferWallet(kingdom, game, kingdom.playerOne, kingdom.playerOne == null ? null : kingdom.playerOne.wallet);
-                TryTransferWallet(kingdom, game, kingdom.playerTwo, kingdom.playerTwo == null ? null : kingdom.playerTwo.wallet);
-            }
-            catch (Exception ex) { ReportFailure("runtime-" + ex.GetType().FullName, "automatic deposit evaluation skipped: " + ex.GetType().Name); }
+            Managers managers = Managers.Inst;
+            Kingdom kingdom = managers == null ? null : managers.kingdom;
+            Game game = managers == null ? null : managers.game;
+            if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0) return;
+            TryTransferPlayerWallet(kingdom, game, kingdom.playerOne);
+            TryTransferPlayerWallet(kingdom, game, kingdom.playerTwo);
+        }
+
+        private static void TryTransferPlayerWallet(Kingdom kingdom, Game game, Player player)
+        {
+            if (player == null) return;
+            try { TryTransferWallet(kingdom, game, player, player.wallet); }
+            catch (Exception ex) { ReportException("periodic wallet evaluation", ex); }
         }
 
         internal static void TryTransferSurplus(Wallet wallet)
@@ -74,12 +79,11 @@ namespace BetterKingdom.Collectors
                 Managers managers = Managers.Inst;
                 Kingdom kingdom = managers == null ? null : managers.kingdom;
                 Game game = managers == null ? null : managers.game;
-                if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0 ||
-                    !NetworkBigBoss.HasWorldAuth) return;
+                if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0) return;
                 Player player = FindPlayerWithWallet(kingdom, wallet);
                 if (player != null) TryTransferWallet(kingdom, game, player, wallet);
             }
-            catch (Exception ex) { ReportFailure("wallet-event-" + ex.GetType().FullName, "automatic deposit deferred after a native Wallet update: " + ex.GetType().Name); }
+            catch (Exception ex) { ReportException("native Wallet update", ex); }
         }
 
         internal static void Reset()
@@ -87,35 +91,68 @@ namespace BetterKingdom.Collectors
             BusyWallets.Clear();
             ReportedFailures.Clear();
             _suspensionDepth = 0;
+            _nextSuccessLog = 0f;
         }
 
         private static void TryTransferWallet(Kingdom kingdom, Game game, Player player, Wallet wallet)
         {
-            if (player == null || !player.hasLocalAuthority || wallet == null || Wallet.InfiniteMoney) return;
+            if (player == null || wallet == null) return;
             int walletId = wallet.GetInstanceID();
             if (walletId == 0 || BusyWallets.Contains(walletId)) return;
 
             int coins = wallet.Coins;
             if (coins <= AutoDepositRules.DefaultWalletCoinLimit) return;
+            bool worldAuthority = NetworkBigBoss.HasWorldAuth;
+            bool localAuthority = player.hasLocalAuthority;
+            if (!worldAuthority || !localAuthority)
+            {
+                ReportFailure("authority-" + worldAuthority + "-" + localAuthority,
+                    "surplus detected but authority check failed: world=" + worldAuthority + ", local player=" + localAuthority + ".");
+                return;
+            }
+            if (Wallet.InfiniteMoney)
+            {
+                ReportFailure("infinite-money", "surplus detected but Wallet.InfiniteMoney is active.");
+                return;
+            }
             int gems = wallet.Gems;
             int total = wallet.TotalCurrency;
+            int nonCoinTotal;
+            int[] nonCoinBalances = SnapshotNonCoinBalances(wallet, out nonCoinTotal);
             int bankBefore;
             Banker banker;
             string source, reason;
             if (!BankBalanceResolver.TryResolveLiveBanker(kingdom, game, game.currentLand,
                 out banker, out bankBefore, out source, out reason) || banker == null)
+            {
+                ReportFailure("bank-unavailable-" + reason, "surplus detected but no live Banker could be resolved: " + reason + ".");
                 return;
+            }
 
             int amount, bankAfter;
-            if (!AutoDepositRules.TryPlan(coins, gems, total, bankBefore, true, true,
+            if (!AutoDepositRules.TryPlan(coins, nonCoinTotal, total, bankBefore, true, true,
                 _suspensionDepth > 0, AutoDepositRules.DefaultWalletCoinLimit, out amount, out bankAfter) || amount <= 0)
+            {
+                string details = "coins=" + coins + ", non-coin total=" + nonCoinTotal +
+                    ", wallet total=" + total + ", bank=" + bankBefore + ".";
+                if ((long)coins + nonCoinTotal != total)
+                    ReportFailure("wallet-total-mismatch", "native wallet total does not match the currency balances: " + details);
+                else if ((long)bankBefore + coins - AutoDepositRules.DefaultWalletCoinLimit > int.MaxValue)
+                    ReportFailure("bank-overflow", "surplus would overflow the live Banker balance: " + details);
+                else
+                    ReportFailure("plan-rejected", "transfer preflight could not produce a positive deposit: " + details);
                 return;
+            }
 
             BusyWallets.Add(walletId);
             bool bankWriteAttempted = false;
             try
             {
-                if (GameAccess.Read<int>(banker, "_stashedCoins") != bankBefore) return;
+                if (GameAccess.Read<int>(banker, "_stashedCoins") != bankBefore)
+                {
+                    ReportFailure("bank-changed", "live Banker balance changed after preflight. Deposit deferred.");
+                    return;
+                }
                 bankWriteAttempted = true;
                 GameAccess.Write<int>(banker, "_stashedCoins", bankAfter);
                 if (GameAccess.Read<int>(banker, "_stashedCoins") != bankAfter)
@@ -123,40 +160,94 @@ namespace BetterKingdom.Collectors
 
                 wallet.RemoveCurrency(CurrencyType.Coins, amount);
                 int bankActual = GameAccess.Read<int>(banker, "_stashedCoins");
-                if (!AutoDepositRules.IsExactConservedTransfer(coins, gems, total, bankBefore,
-                    wallet.Coins, wallet.Gems, wallet.TotalCurrency, bankActual, amount) ||
+                if (!NonCoinBalancesMatch(wallet, nonCoinBalances) ||
+                    !AutoDepositRules.IsExactConservedTransfer(coins, nonCoinTotal, total, bankBefore,
+                    wallet.Coins, nonCoinTotal, wallet.TotalCurrency, bankActual, amount) ||
                     wallet.Coins != AutoDepositRules.DefaultWalletCoinLimit)
                     throw new InvalidOperationException("post-deposit Wallet/Banker balances did not match the exact transfer");
-
-                try { RefreshNativeBankState(kingdom, bankAfter); }
-                catch (Exception ex)
-                { ReportFailure("bank-refresh-" + ex.GetType().FullName, "deposit completed, but a native Banker display/stat refresh failed: " + ex.GetType().Name); }
-
-                if (Plugin.LogSource != null)
-                    Plugin.LogSource.LogInfo("AutoDeposit transferred " + amount + " coins; wallet=" + coins + "->" + wallet.Coins +
-                        "; bank=" + bankBefore + "->" + bankAfter + "; gems=" + gems + " unchanged; source=" + source + ".");
             }
             catch (Exception ex)
             {
-                if (bankWriteAttempted) RestoreBalances(wallet, banker, coins, gems, total, bankBefore);
-                ReportFailure("transaction-" + ex.GetType().FullName, "automatic deposit was rolled back where possible: " + ex.GetType().Name);
+                if (bankWriteAttempted) RestoreBalances(wallet, banker, coins, nonCoinBalances, total, bankBefore);
+                ReportException("transfer (balance rollback attempted if a write was issued)", ex);
+                return;
             }
             finally { BusyWallets.Remove(walletId); }
+
+            try { RefreshNativeBankState(kingdom, bankAfter); }
+            catch (Exception ex) { ReportException("native Banker display/stat refresh after a completed deposit", ex); }
+
+            if (Plugin.LogSource != null && Time.unscaledTime >= _nextSuccessLog)
+            {
+                _nextSuccessLog = Time.unscaledTime + 15f;
+                Plugin.LogSource.LogInfo("AutoDeposit transferred " + amount + " coins; wallet=" + coins + "->" +
+                    AutoDepositRules.DefaultWalletCoinLimit + "; bank=" + bankBefore + "->" + bankAfter +
+                    "; gems=" + gems + " unchanged; source=" + source + ".");
+            }
         }
 
-        private static void RestoreBalances(Wallet wallet, Banker banker, int coins, int gems, int total, int bank)
+        internal static void ReportInitialization(bool periodicRuntimeAttached, string harmonyId)
         {
-            try { GameAccess.Write<int>(banker, "_stashedCoins", bank); }
-            catch { }
-            try { wallet.SetCurrency(CurrencyType.Coins, coins); }
-            catch { }
             try
             {
-                if (wallet.Coins != coins || wallet.Gems != gems || wallet.TotalCurrency != total ||
+                bool setCurrency = HasWalletPostfix(nameof(Wallet.SetCurrency), harmonyId);
+                bool fastSetCurrency = HasWalletPostfix(nameof(Wallet.FastSetCurrency), harmonyId);
+                string message = "AutoDeposit initialized: periodic runtime=" + periodicRuntimeAttached +
+                    ", Wallet.SetCurrency postfix=" + setCurrency +
+                    ", Wallet.FastSetCurrency postfix=" + fastSetCurrency +
+                    ", threshold=" + AutoDepositRules.DefaultWalletCoinLimit + ".";
+                if (periodicRuntimeAttached && setCurrency && fastSetCurrency) Plugin.LogSource.LogInfo(message);
+                else Plugin.LogSource.LogWarning(message);
+            }
+            catch (Exception ex) { ReportException("checking the AutoDeposit Harmony hooks", ex); }
+        }
+
+        private static bool HasWalletPostfix(string name, string harmonyId)
+        {
+            var target = AccessTools.Method(typeof(Wallet), name, new[] { typeof(CurrencyType), typeof(int) });
+            var patches = target == null ? null : Harmony.GetPatchInfo(target);
+            if (patches == null) return false;
+            foreach (Patch patch in patches.Postfixes)
+                if (patch.owner == harmonyId) return true;
+            return false;
+        }
+
+        private static int[] SnapshotNonCoinBalances(Wallet wallet, out int total)
+        {
+            var balances = new int[CurrencyTypes.Length];
+            total = 0;
+            for (int i = 0; i < CurrencyTypes.Length; i++)
+            {
+                CurrencyType type = CurrencyTypes[i];
+                if (type == CurrencyType.Coins) continue;
+                int balance = wallet.GetCurrency(type);
+                if (balance < 0) throw new InvalidOperationException("negative native wallet balance for " + type);
+                balances[i] = balance;
+                total = checked(total + balance);
+            }
+            return balances;
+        }
+
+        private static bool NonCoinBalancesMatch(Wallet wallet, int[] balances)
+        {
+            for (int i = 0; i < CurrencyTypes.Length; i++)
+                if (CurrencyTypes[i] != CurrencyType.Coins && wallet.GetCurrency(CurrencyTypes[i]) != balances[i]) return false;
+            return true;
+        }
+
+        private static void RestoreBalances(Wallet wallet, Banker banker, int coins, int[] nonCoinBalances, int total, int bank)
+        {
+            try { GameAccess.Write<int>(banker, "_stashedCoins", bank); }
+            catch (Exception ex) { ReportException("Banker rollback", ex); }
+            try { if (wallet.Coins != coins) wallet.SetCurrency(CurrencyType.Coins, coins); }
+            catch (Exception ex) { ReportException("Wallet rollback", ex); }
+            try
+            {
+                if (wallet.Coins != coins || !NonCoinBalancesMatch(wallet, nonCoinBalances) || wallet.TotalCurrency != total ||
                     GameAccess.Read<int>(banker, "_stashedCoins") != bank)
                     ReportFailure("rollback-incomplete", "automatic deposit rollback could not restore the exact native Wallet/Banker snapshot");
             }
-            catch (Exception ex) { ReportFailure("rollback-verify-" + ex.GetType().FullName, "automatic deposit rollback verification failed: " + ex.GetType().Name); }
+            catch (Exception ex) { ReportException("rollback verification", ex); }
         }
 
         private static void RefreshNativeBankState(Kingdom kingdom, int balance)
@@ -189,6 +280,12 @@ namespace BetterKingdom.Collectors
         {
             if (Plugin.LogSource == null || !ReportedFailures.Add(key)) return;
             Plugin.LogSource.LogWarning("AutoDeposit: " + message);
+        }
+
+        internal static void ReportException(string stage, Exception exception)
+        {
+            Exception cause = exception.GetBaseException();
+            ReportFailure(stage + "-" + cause.GetType().FullName, stage + " failed: " + cause);
         }
     }
 }

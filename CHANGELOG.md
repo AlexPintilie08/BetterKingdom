@@ -5,6 +5,8 @@
 ### Fixed
 
 - BepInEx 5 plugin metadata now uses the valid `System.Version` value `2.0.0`; the package, assembly informational version, and release remain `2.0.0-alpha.1`.
+- AutoDeposit reconciles the complete native wallet, including currencies other than coins and gems. Its periodic check runs independently of the capacity update and reports blocked transfers.
+- AutoBuy on macOS uses the game's Newtonsoft.Json for the existing campaign ledger. Failed persistence leaves the transaction blocked and reports the operation and exception details.
 
 ### Changed
 
@@ -26,4 +28,4 @@
 ### Validation
 
 - The corrected macOS Apple Silicon Release build is recorded in `MACOS_PORT.md`.
-- No automated tests or gameplay sessions were run for this metadata correction. Post-fix plugin initialization and Harmony execution still require the user's manual launch.
+- The last gameplay logs confirmed plugin initialization, a live Banker balance, and world authority. The economy fixes are compiled against Steam build `27257709`. Deposit, purchase and ledger write confirmation await manual play.

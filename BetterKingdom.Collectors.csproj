@@ -17,7 +17,6 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(BetterKingdomPlatform)' == 'macOS'">
     <DefineConstants>$(DefineConstants);BETTERKINGDOM_MACOS;BETTERKINGDOM_MONO</DefineConstants>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Plugin.cs" />
@@ -83,17 +82,11 @@
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameRoot)\BepInEx\interop\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <ItemGroup Condition="'$(BetterKingdomPlatform)' == 'macOS'">
-    <PackageReference Include="System.Text.Json" Version="10.0.15" />
-    <PackageReference Include="System.Numerics.Vectors" Version="4.6.1" />
-    <Content Include="$(NuGetPackageRoot)system.buffers/4.6.1/lib/netstandard2.0/System.Buffers.dll" Link="System.Buffers.dll" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(NuGetPackageRoot)system.threading.tasks.extensions/4.6.3/lib/netstandard2.0/System.Threading.Tasks.Extensions.dll" Link="System.Threading.Tasks.Extensions.dll" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(NuGetPackageRoot)system.numerics.vectors/4.6.1/lib/netstandard2.0/System.Numerics.Vectors.dll" Link="System.Numerics.Vectors.dll" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(BetterKingdomPlatform)' == 'macOS'">
     <Reference Include="BepInEx"><HintPath>$(BepInExRoot)/BepInEx/core/BepInEx.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(BepInExRoot)/BepInEx/core/0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Assembly-CSharp"><HintPath>$(ManagedPath)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Assembly-CSharp-firstpass"><HintPath>$(ManagedPath)/Assembly-CSharp-firstpass.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(ManagedPath)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(ManagedPath)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(ManagedPath)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(ManagedPath)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>

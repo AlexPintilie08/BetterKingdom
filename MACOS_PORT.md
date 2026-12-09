@@ -8,7 +8,7 @@ Status as of 2026-12-09. This is an experimental port of the v1.9.63 baseline, c
 - Unity `6000.3.8f1`, Mono backend, 64-bit ARM. `Assembly-CSharp.dll` and Unity managed assemblies are present; IL2CPP metadata and `GameAssembly` are absent, so interop generation is not applicable.
 - The game executable and `UnityPlayer.dylib` are universal binaries containing `arm64` and `x86_64` slices.
 - BepInEx `5.4.23.6` is installed in the game root. Steam's `LaunchOptions` points to `run_bepinex.sh`.
-- The previous BepInEx log shows successful chainloader startup, discovery of the Better Kingdom plugin type, and rejection because the `2.0.0-alpha.1` attribute value is invalid as `System.Version`. The loader reported `0 plugins to load`.
+- The latest BepInEx log confirms successful startup of Better Kingdom with plugin metadata `2.0.0` and the package label `2.0.0-alpha.1`.
 
 ## Port and static audit
 
@@ -16,11 +16,13 @@ The Windows/IL2CPP target remains `net6.0`. The macOS build targets `netstandard
 
 The active runtime components (`AutoBankerRuntime`, `PlayerBagCapacityRuntime`, and `BetterKingdomRuntime`) derive from Unity `MonoBehaviour`; their IL2CPP `IntPtr` constructors are excluded on macOS, leaving the parameterless constructors required by Unity Mono. Mono's ClassInjector shim is a no-op, as expected for this non-IL2CPP backend. Harmony references `BepInEx/core/0Harmony.dll`; the active project compiles against the installed game's assembly metadata. Static review and compilation cannot prove Harmony target resolution or patch execution in-game.
 
-The metadata-only correction sets `[BepInPlugin]` to valid `2.0.0` while preserving `2.0.0-alpha.1` as the package, informational, and release version. Installed dependency DLLs and the Better Kingdom configuration are preserved. No game assets or saves are changed.
+## Economy diagnosis and fix
 
-The preserved v1.9.63 baseline output remains at `work/baseline/BetterKingdom-1.9.63-macos-netstandard2.1/BetterKingdom.dll` (SHA-256 `1bd96f306df1d1fa6debbd87324acebce4715d3f8d39c966db653745be5cc0fc`). The corrected alpha build is staged at `work/builds/BetterKingdom-2.0.0-alpha.1/BetterKingdom.dll` (SHA-256 `17f15c2060df101b9382b823d90f44c2db5a745e86c2f09f9527454c73f95e97`); Release compilation succeeded with zero warnings and zero errors. The output stages `System.Text.Json` and runtime dependencies including `System.Buffers`, `System.Numerics.Vectors`, and `System.Threading.Tasks.Extensions`.
+The session logged 277 coins, zero gems, and 278 total currency. The local Mono assembly shows `Wallet.TotalCurrency` sums every native currency. AutoDeposit now verifies each other currency alongside the exact coin and bank deltas.
 
-Earlier offline suite results are historical; no automated tests are run for this correction. The Windows/IL2CPP target was not built because this Mac does not have the Windows BepInEx 6 interop references.
+AutoBuy had single player world authority, resolved campaign identity, and read 246 coins from the live Banker. The Scythe cost 4 with a reserve of 200. Both ledger initialization and transaction reservation failed with `TypeLoadException` before payment. The old diagnostic retained only the exception class. Another cycle deferred while the Scythe shop was handling a manual interaction.
+
+The macOS build now references the game's Newtonsoft.Json for the existing ledger schema. The old System.Text.Json dependency files are no longer part of the macOS package. AutoBuy still requires verified campaign identity and a successful ledger write before payment.
 
 ## Build command
 
@@ -35,6 +37,6 @@ dotnet build BetterKingdom.Collectors.csproj -c Release \
 
 ## Installation and next validation
 
-The active plugin is `BepInEx/plugins/BetterKingdom/BetterKingdom.dll`; that directory was confirmed by the prior chainloader discovery. Before replacing the rejected DLL, the plugin directory, Better Kingdom config, BepInEx log, and Unity log were backed up to `~/Library/Application Support/KingdomTwoCrowns-CodexBackups/KTC-BetterKingdom-invalid-version-before-fix-20261209-mCLsZ8`. The config is preserved byte-for-byte; saves and game assets are untouched.
+The active plugin is `BepInEx/plugins/BetterKingdom/BetterKingdom.dll`. The plugin directory, configuration and existing diagnostic logs were backed up before installation.
 
-The game is closed. No launch, smoke test, harness, or automated test was run for this correction. The user's manual launch is still needed to verify plugin initialization, module logs, scene transitions, Harmony execution, and UI behavior. A successful build and static audit do not establish runtime compatibility.
+The Release build succeeded with zero warnings and zero errors. AutoDeposit startup diagnostics report both wallet hooks and the periodic runtime. The first manual launch can confirm the transfer to the live Banker, the ledger write, and a purchase above the configured reserve.

@@ -652,7 +652,7 @@ namespace BetterKingdom.Collectors
                         "; PurchasesToday=" + loaded.PurchasesToday + "; Pending=" + loaded.HasPending +
                         "; OnePurchaseCompleted=" + loaded.TestPurchaseCompleted + ".");
                 }
-                else if (error == "No AutoBanker ledger exists.")
+                else if (error == AutoBankerLedgerStore.LedgerNotFound)
                 {
                     _ledger = new AutoBankerLedger { DayIndex = day, IslandDays = new System.Collections.Generic.List<AutoBankerIslandDayLedger>() };
                     SmokeInfo("No prior AutoBanker ledger exists; initialized an empty per-island ledger for island=" + island + ", island day=" + day + ".");
@@ -681,7 +681,8 @@ namespace BetterKingdom.Collectors
             AutoBankerIslandDayLedger islandLedger;
             bool dailyLedgerUpdated;
             string islandLedgerError;
-            if (!_ledger.TryGetIslandDay(island, day, out islandLedger, out dailyLedgerUpdated, out islandLedgerError))
+            AutoBankerLedger updatedLedger = CloneLedger(_ledger);
+            if (!updatedLedger.TryGetIslandDay(island, day, out islandLedger, out dailyLedgerUpdated, out islandLedgerError))
             {
                 Block("ISLAND_LEDGER_INVALID", islandLedgerError);
                 return false;
@@ -690,8 +691,9 @@ namespace BetterKingdom.Collectors
             if (dailyLedgerUpdated)
             {
                 string saveError;
-                if (!AutoBankerPersistence.TrySaveAutoBankerLedger(_ledger, out saveError))
-                { Block("per-island spending ledger could not be persisted before evaluation: " + saveError); return false; }
+                if (!AutoBankerPersistence.TrySaveAutoBankerLedger(updatedLedger, out saveError))
+                { Block("PERSISTENCE_NOT_READY", "per-island spending ledger could not be persisted before evaluation: " + saveError); return false; }
+                _ledger = updatedLedger;
             }
             Smoke("SMOKE-027", dailyLedgerUpdated ? "PASS" : "SKIP",
                 (dailyLedgerUpdated ? "Per-island daily ledger was initialized/reset and persisted" : "Restored per-island ledger state is unchanged") +
@@ -984,7 +986,7 @@ namespace BetterKingdom.Collectors
             {
                 _ledger = priorLedger;
                 _activeTransactionId = null;
-                Block("transaction reservation could not be persisted before payment: " + persistError);
+                Block("PERSISTENCE_NOT_READY", "transaction reservation could not be persisted before payment: " + persistError);
                 return;
             }
             SetSummary("LastTransaction", _activeTransactionId + " (started; " + shopType + ")");
@@ -1882,10 +1884,11 @@ namespace BetterKingdom.Collectors
         {
             if (_batchActive && string.IsNullOrEmpty(_batchStopReason))
                 _batchStopReason = GetBatchStopReason(reasonCode);
-            if (string.Equals(_lastPurchaseBlock, reasonCode + ": " + reason, StringComparison.Ordinal)) return;
-            _lastPurchaseBlock = reasonCode + ": " + reason;
-            SetSummary("BlockingReason", reasonCode + ": " + reason);
+            string block = reasonCode + ": " + reason;
+            SetSummary("BlockingReason", block);
             SetSummary("CanPurchase", "NO");
+            if (string.Equals(_lastPurchaseBlock, block, StringComparison.Ordinal)) return;
+            _lastPurchaseBlock = block;
             if (Plugin.SmokeLog != null) Plugin.SmokeLog.Blocked(reasonCode, reason, _activeTransactionId);
             LogWarning("purchase blocked [" + reasonCode + "]: " + reason);
         }

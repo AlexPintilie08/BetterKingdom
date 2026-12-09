@@ -22,12 +22,13 @@ namespace BetterKingdom.Collectors
                     PlayerBagCapacity.Tick();
                 else
                     PlayerBagCapacity.RestoreAll();
-                AutoDeposit.Tick();
             }
             catch (Exception ex)
             {
-                PlayerBagCapacity.ReportFailure("wallet capacity update skipped: " + ex.GetType().Name);
+                PlayerBagCapacity.ReportFailure("wallet capacity update skipped: " + ex.GetBaseException());
             }
+            try { AutoDeposit.Tick(); }
+            catch (Exception ex) { AutoDeposit.ReportException("periodic evaluation", ex); }
         }
     }
 
