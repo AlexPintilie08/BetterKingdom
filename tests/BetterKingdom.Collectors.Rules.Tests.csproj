@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RestoreIgnoreFailedSources>true</RestoreIgnoreFailedSources>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\HudParityRules.cs" Link="HudParityRules.cs" />
+    <Compile Include="..\CoinBagScaleRules.cs" Link="CoinBagScaleRules.cs" />
+    <Compile Include="..\HudLayoutRules.cs" Link="HudLayoutRules.cs" />
+    <Compile Include="..\VillageHudTextRules.cs" Link="VillageHudTextRules.cs" />
+    <Compile Include="..\WallHistoryRules.cs" Link="WallHistoryRules.cs" />
+    <Compile Include="..\PlayerBagCapacityRules.cs" Link="PlayerBagCapacityRules.cs" />
+    <Compile Include="..\FrameSpikeRules.cs" Link="FrameSpikeRules.cs" />
+    <Compile Include="..\LegacyModSettings.cs" Link="LegacyModSettings.cs" />
+    <Compile Include="..\DayClockRules.cs" Link="DayClockRules.cs" />
+    <Compile Include="..\WorkerIntegrationRules.cs" Link="WorkerIntegrationRules.cs" />
+    <Compile Include="..\ArmyIntegrationRules.cs" Link="ArmyIntegrationRules.cs" />
+    <Compile Include="..\ArcherDefensePositionRules.cs" Link="ArcherDefensePositionRules.cs" />
+    <Compile Include="..\SmartOverhaulRules.cs" Link="SmartOverhaulRules.cs" />
+    <Compile Include="..\Prototypes\IndependentShop\PrototypeRules.cs" Link="PrototypeRules.cs" />
+    <Compile Include="..\Prototypes\IndependentShop\ShopPixelAsset.cs" Link="ShopPixelAsset.cs" />
+    <Compile Include="..\IntegratedShop\IntegratedShopRules.cs" Link="IntegratedShopRules.cs" />
+    <Compile Include="..\IntegratedShop\IntegratedShopPixelAsset.cs" Link="IntegratedShopPixelAsset.cs" />
+    <Compile Include="..\CollectorRules.cs" Link="CollectorRules.cs" />
+    <Compile Include="..\AutoBankerRules.cs" Link="AutoBankerRules.cs" />
+    <Compile Include="..\AutoBankerPersistence.cs" Link="AutoBankerPersistence.cs" />
+    <Compile Include="..\WallIntegrityRules.cs" Link="WallIntegrityRules.cs" />
+    <Compile Include="..\AutoBankerSmokeLog.cs" Link="AutoBankerSmokeLog.cs" />
+    <Compile Include="..\CollectorNativePaymentRules.cs" Link="CollectorNativePaymentRules.cs" />
+    <Compile Include="..\CollectorPickupRules.cs" Link="CollectorPickupRules.cs" />
+    <Compile Include="..\BankBalanceRules.cs" Link="BankBalanceRules.cs" />
+    <Compile Include="..\CollectorEconomy.cs" Link="CollectorEconomy.cs" />
+    <Compile Include="..\CollectorPersistence.cs" Link="CollectorPersistence.cs" />
+  </ItemGroup>
+</Project>
