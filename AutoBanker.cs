@@ -44,8 +44,14 @@ namespace BetterKingdom.Collectors
         private int _batchSpendableCoins;
         private string _batchStopReason;
         private static string _hudBlockingStatus;
+        private static AutoBankerRuntime _activeRuntime;
+        private bool _nativePurchaseTransactionActive;
 
         internal static string HudBlockingStatus { get { return _hudBlockingStatus; } }
+        internal static bool IsNativePurchaseInProgress
+        { get { return _activeRuntime != null && _activeRuntime._nativePurchaseTransactionActive; } }
+        internal static bool HasUnresolvedPurchase
+        { get { return _activeRuntime != null && _activeRuntime._ledger != null && _activeRuntime._ledger.HasPending; } }
 
         private sealed class PurchaseObservation
         {
@@ -69,6 +75,7 @@ namespace BetterKingdom.Collectors
 
         private void Update()
         {
+            _activeRuntime = this;
             if (!Plugin.DiagnosticsRunAutoBanker) return;
             float now = Time.unscaledTime;
             if (Plugin.SmokeLog != null && now >= _nextSmokeFlushCheck)
@@ -601,9 +608,14 @@ namespace BetterKingdom.Collectors
                 bool tryAnotherShop;
                 using (AutoDeposit.Suspend())
                 {
-                    ExecutePurchaseTransaction(banker, wallet, player, shop, shopType, selectedShopInstanceId,
-                        sceneHandle, price, bankCoins, reserve, day, outstandingTools, associatedDroppables,
-                        eligiblePeasants, onePurchaseTestMode, game, director, island, out tryAnotherShop);
+                    _nativePurchaseTransactionActive = true;
+                    try
+                    {
+                        ExecutePurchaseTransaction(banker, wallet, player, shop, shopType, selectedShopInstanceId,
+                            sceneHandle, price, bankCoins, reserve, day, outstandingTools, associatedDroppables,
+                            eligiblePeasants, onePurchaseTestMode, game, director, island, out tryAnotherShop);
+                    }
+                    finally { _nativePurchaseTransactionActive = false; }
                 }
                 if (_purchaseConfirmedThisTick)
                 {
