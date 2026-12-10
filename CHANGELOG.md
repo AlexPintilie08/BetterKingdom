@@ -6,6 +6,7 @@
 
 - AutoBanker now targets a configurable cap of 100 independent Archers plus the available native escort slots of active Knights. Archer/Knight links use one shared reciprocal-link resolver for AutoBuy and the HUD; unclaimed bows and the shared unreserved Peasant pool remain part of the demand calculation.
 - Q toggles a persisted Normal (200 coins) / Travel (1000 coins) AutoDeposit threshold. The active threshold is shown with the wallet balance; returning to Normal immediately reconciles surplus only when a unique live Banker is available.
+- E performs one exact native Banker-to-player-wallet withdrawal up to the active threshold, limited by available aggregate wallet capacity. The operation preserves every other currency and does not apply AutoBuy's reserve.
 - Coins use a fixed, configurable 0.14 runtime scale on the native Coins bag prefab and active biome swap. Gems remain isolated and Wallet.TotalCapacity remains 10000.
 - Native Bakeries are included in round-robin AutoBuy. Bread price is set to one coin, native `Pay()` creates the bread, and stock is reconciled against each shop's own capacity without reserving Peasants. The HUD shows aggregate Bakery stock/capacity when active bakeries are present.
 - NPC Banking reconciles active Farmer, Worker and independent Archer wallets at most once per second. It keeps the ceiling of half each wallet's live native capacity, requires a uniquely resolved live Banker, conserves coins, and leaves uncertain or special-unit wallets unchanged.

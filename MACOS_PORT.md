@@ -4,6 +4,7 @@
 
 - BepInEx metadata is `2.1.0`; package/informational version is `2.1.0-alpha.1`.
 - Added dynamic free-Archer/ Knight-escort demand, persistent Q wallet threshold mode, fixed runtime Coins bag scale `0.14`, one-coin native Bakery transactions and once-per-second NPC Banking for unambiguous Farmer/Worker/free-Archer wallets.
+- Added configurable E Quick Withdraw from the native Banker up to the active 200/1000-coin wallet threshold, with aggregate capacity checks, exact currency conservation, rollback and immediate HUD refresh.
 - Updated the HUD with active wallet threshold, Bakery stock/capacity and important AutoBuy blocking codes. Gems and original Unity asset files remain untouched; technical wallet capacity remains 10000.
 - Local Release compilation against Kingdom Two Crowns 2.5.2 / build `27257709`, Unity `6000.3.8f1`, Mono / Apple Silicon succeeded with zero warnings and zero errors.
 - No game was launched. No tests, smoke session, harness, gameplay, or save modification was performed. Runtime integration, transaction behavior, Bakery price display, coin collision scale and HUD layout await manual validation.

@@ -72,20 +72,199 @@ namespace BetterKingdom.Collectors
 
         internal static bool TickInput()
         {
-            if (Plugin.WalletModeToggle == null || Plugin.TravelWalletMode == null ||
-                !Plugin.WalletModeToggle.Value.IsDown()) return false;
-            Plugin.TravelWalletMode.Value = !Plugin.TravelWalletMode.Value;
-            Plugin.SaveConfiguration();
-            VillageHUDRenderer.InvalidateStatistics();
-            int limit = ActiveWalletCoinLimit;
-            Plugin.LogSource?.LogInfo("AutoDeposit wallet mode changed: " +
-                (Plugin.TravelWalletMode.Value ? "Travel" : "Normal") + " (" + limit + " coins). Mode saved to Better Kingdom config.");
-            if (Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value)
+            bool walletStateChanged = false;
+            if (Plugin.WalletModeToggle != null && Plugin.TravelWalletMode != null &&
+                Plugin.WalletModeToggle.Value.IsDown())
             {
-                try { Tick(); }
-                catch (Exception ex) { ReportException("wallet mode toggle reconciliation", ex); }
+                Plugin.TravelWalletMode.Value = !Plugin.TravelWalletMode.Value;
+                Plugin.SaveConfiguration();
+                VillageHUDRenderer.InvalidateStatistics();
+                int limit = ActiveWalletCoinLimit;
+                Plugin.LogSource?.LogInfo("AutoDeposit wallet mode changed: " +
+                    (Plugin.TravelWalletMode.Value ? "Travel" : "Normal") + " (" + limit + " coins). Mode saved to Better Kingdom config.");
+                walletStateChanged = true;
+                if (Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value)
+                {
+                    try { Tick(); }
+                    catch (Exception ex) { ReportException("wallet mode toggle reconciliation", ex); }
+                }
             }
-            return true;
+
+            if (Plugin.QuickWithdrawKey != null && Plugin.QuickWithdrawKey.Value.IsDown())
+            {
+                try { walletStateChanged = TryQuickWithdraw() || walletStateChanged; }
+                catch (Exception ex) { ReportException("Quick Withdraw input", ex); }
+            }
+            return walletStateChanged;
+        }
+
+        private static bool TryQuickWithdraw()
+        {
+            if (IsSuspended || !Managers.InstExists || !NetworkBigBoss.HasWorldAuth ||
+                Wallet.InfiniteMoney || Menu.IsMenuShown || Time.timeScale <= 0f)
+                return false;
+
+            Managers managers = Managers.Inst;
+            Kingdom kingdom = managers == null ? null : managers.kingdom;
+            Game game = managers == null ? null : managers.game;
+            if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0) return false;
+
+            Player player;
+            if (!TryResolveUniqueLocalPlayer(kingdom, out player))
+            {
+                ReportFailure("quick-withdraw-local-player-ambiguous",
+                    "Quick Withdraw requires exactly one locally authoritative player wallet.");
+                return false;
+            }
+
+            Wallet wallet = player.wallet;
+            if (wallet == null) return false;
+            int walletId = wallet.GetInstanceID();
+            if (walletId == 0 || BusyWallets.Contains(walletId)) return false;
+
+            using (Suspend())
+            {
+                if (!BusyWallets.Add(walletId)) return false;
+                try
+                {
+                    int walletCoins = wallet.Coins;
+                    int walletTotal = wallet.TotalCurrency;
+                    int walletCapacity = wallet.TotalCapacity;
+                    int nonCoinTotal;
+                    int[] nonCoinBalances = SnapshotNonCoinBalances(wallet, out nonCoinTotal);
+                    if (walletCoins < 0 || walletTotal < 0 || walletCapacity <= 0 ||
+                        (long)walletCoins + nonCoinTotal != walletTotal)
+                    {
+                        ReportFailure("quick-withdraw-wallet-snapshot-invalid",
+                            "Quick Withdraw found an invalid native Wallet currency/capacity snapshot; no transfer was made.");
+                        return false;
+                    }
+
+                    Banker banker;
+                    int bankBefore;
+                    string source, reason;
+                    if (!BankBalanceResolver.TryResolveLiveBanker(kingdom, game, game.currentLand,
+                        out banker, out bankBefore, out source, out reason) || banker == null || bankBefore < 0)
+                        return false;
+
+                    int coinLimit = ActiveWalletCoinLimit;
+                    int amount, bankAfter;
+                    if (!AutoDepositRules.TryPlanWithdrawal(walletCoins, nonCoinTotal, walletTotal,
+                        walletCapacity, bankBefore, coinLimit, out amount, out bankAfter))
+                        return false;
+
+                    if (!player.hasLocalAuthority || !NetworkBigBoss.HasWorldAuth || Wallet.InfiniteMoney ||
+                        wallet.Coins != walletCoins || wallet.TotalCurrency != walletTotal ||
+                        wallet.TotalCapacity != walletCapacity || !NonCoinBalancesMatch(wallet, nonCoinBalances) ||
+                        GameAccess.Read<int>(banker, "_stashedCoins") != bankBefore)
+                        return false;
+
+                    bool bankWriteAttempted = false;
+                    try
+                    {
+                        bankWriteAttempted = true;
+                        GameAccess.Write<int>(banker, "_stashedCoins", bankAfter);
+                        if (GameAccess.Read<int>(banker, "_stashedCoins") != bankAfter)
+                            throw new InvalidOperationException("native Banker did not retain the withdrawal debit");
+
+                        wallet.AddCurrency(CurrencyType.Coins, amount);
+                        int coinsAfter = wallet.Coins;
+                        int totalAfter = wallet.TotalCurrency;
+                        int bankActual = GameAccess.Read<int>(banker, "_stashedCoins");
+                        int nonCoinAfter;
+                        SnapshotNonCoinBalances(wallet, out nonCoinAfter);
+                        if (!NonCoinBalancesMatch(wallet, nonCoinBalances) ||
+                            !AutoDepositRules.IsExactConservedWithdrawal(walletCoins, nonCoinTotal, walletTotal,
+                                walletCapacity, bankBefore, coinsAfter, nonCoinAfter, totalAfter,
+                                wallet.TotalCapacity, bankActual, amount, coinLimit))
+                            throw new InvalidOperationException("post-withdrawal native Wallet/Banker balances did not match the exact conserved plan");
+                    }
+                    catch (Exception ex)
+                    {
+                        RestoreQuickWithdrawSnapshot(wallet, banker, kingdom, walletCoins, nonCoinBalances,
+                            walletTotal, bankBefore, bankAfter, bankWriteAttempted);
+                        ReportException("Quick Withdraw transaction (rollback attempted)", ex);
+                        return false;
+                    }
+
+                    try { RefreshNativeBankState(kingdom, bankAfter); }
+                    catch (Exception ex) { ReportException("Quick Withdraw Banker display/stat refresh", ex); }
+                    VillageHUDRenderer.InvalidateStatistics();
+                    Plugin.LogSource?.LogInfo("Quick Withdraw transferred " + amount + " coins; wallet=" +
+                        walletCoins + "->" + (walletCoins + amount) + "; bank=" + bankBefore + "->" +
+                        bankAfter + "; gems and other currencies unchanged; source=" + source + ".");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    ReportException("Quick Withdraw preflight", ex);
+                    return false;
+                }
+                finally { BusyWallets.Remove(walletId); }
+            }
+        }
+
+        private static bool TryResolveUniqueLocalPlayer(Kingdom kingdom, out Player player)
+        {
+            player = null;
+            if (kingdom == null) return false;
+            Player first = kingdom.playerOne;
+            Player second = kingdom.playerTwo;
+            bool firstLocal = first != null && first.hasLocalAuthority;
+            bool secondLocal = second != null && second.hasLocalAuthority;
+            if (firstLocal == secondLocal) return false;
+            player = firstLocal ? first : second;
+            return player != null;
+        }
+
+        private static void RestoreQuickWithdrawSnapshot(Wallet wallet, Banker banker, Kingdom kingdom,
+            int coins, int[] nonCoinBalances, int total, int bank, int expectedBankAfter, bool bankWriteAttempted)
+        {
+            bool bankRestored = !bankWriteAttempted;
+            try
+            {
+                if (bankWriteAttempted)
+                {
+                    int currentBank = GameAccess.Read<int>(banker, "_stashedCoins");
+                    if (currentBank == bank) bankRestored = true;
+                    else if (currentBank == expectedBankAfter)
+                    {
+                        GameAccess.Write<int>(banker, "_stashedCoins", bank);
+                        bankRestored = GameAccess.Read<int>(banker, "_stashedCoins") == bank;
+                    }
+                }
+            }
+            catch (Exception ex) { ReportException("Quick Withdraw Banker rollback", ex); }
+
+            try
+            {
+                if (wallet != null)
+                {
+                    if (wallet.Coins != coins) wallet.SetCurrency(CurrencyType.Coins, coins);
+                    for (int i = 0; i < CurrencyTypes.Length; i++)
+                    {
+                        CurrencyType type = CurrencyTypes[i];
+                        if (type == CurrencyType.Coins || wallet.GetCurrency(type) == nonCoinBalances[i]) continue;
+                        wallet.SetCurrency(type, nonCoinBalances[i]);
+                    }
+                    int nonCoinTotal;
+                    SnapshotNonCoinBalances(wallet, out nonCoinTotal);
+                    if (wallet.Coins != coins || nonCoinTotal < 0 || wallet.TotalCurrency != total ||
+                        !NonCoinBalancesMatch(wallet, nonCoinBalances))
+                        ReportFailure("quick-withdraw-wallet-rollback-incomplete",
+                            "Quick Withdraw rollback did not restore the exact native Wallet currency snapshot.");
+                }
+            }
+            catch (Exception ex) { ReportException("Quick Withdraw Wallet rollback", ex); }
+
+            if (!bankRestored)
+                ReportFailure("quick-withdraw-bank-rollback-incomplete",
+                    "Quick Withdraw could not safely restore the exact native Banker snapshot.");
+            else if (bankWriteAttempted)
+            {
+                try { RefreshNativeBankState(kingdom, bank); }
+                catch (Exception ex) { ReportException("Quick Withdraw rollback Banker display/stat refresh", ex); }
+            }
         }
 
         private static void TryTransferPlayerWallet(Kingdom kingdom, Game game, Player player)

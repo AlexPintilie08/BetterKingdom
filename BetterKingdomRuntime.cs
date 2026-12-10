@@ -24,8 +24,8 @@ namespace BetterKingdom.Collectors
 
         private void Update()
         {
-            bool walletModeChanged = false;
-            try { walletModeChanged = AutoDeposit.TickInput(); }
+            bool walletHudRefreshNeeded = false;
+            try { walletHudRefreshNeeded = AutoDeposit.TickInput(); }
             catch (Exception ex) { WarnThrottled("Wallet mode hotkey handling skipped: " + ex.GetType().Name + "."); }
             float deltaTime = Time.unscaledDeltaTime;
             float now = Time.unscaledTime;
@@ -49,7 +49,7 @@ namespace BetterKingdom.Collectors
                     _dayClockWasRequested = false;
                     _nextDayClockPoll = 0f;
                 }
-                if (walletModeChanged) _nextHudPoll = 0f;
+                if (walletHudRefreshNeeded) _nextHudPoll = 0f;
                 TickHud();
                 try { NpcBanking.Tick(); }
                 catch (Exception ex) { WarnThrottled("NPC banking reconciliation skipped: " + ex.GetType().Name + "."); }

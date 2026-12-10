@@ -25,6 +25,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<int> PlayerBagCapacityValue;
         internal static ConfigEntry<bool> TravelWalletMode;
         internal static ConfigEntry<KeyboardShortcut> WalletModeToggle;
+        internal static ConfigEntry<KeyboardShortcut> QuickWithdrawKey;
         internal static ConfigEntry<float> CoinBagScaleValue;
         internal static ConfigEntry<int> IndependentArcherCap;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
@@ -111,6 +112,7 @@ namespace BetterKingdom.Collectors
             PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the economic player-coin limit and coin visual scale are configured separately.");
             TravelWalletMode = Config.Bind("Economy", "TravelMode", false, "Persist the AutoDeposit threshold mode: false=Normal (200 coins), true=Travel (1000 coins).");
             WalletModeToggle = Config.Bind("Economy", "WalletModeToggle", new KeyboardShortcut(KeyCode.Q), "Toggle Normal/Travel wallet threshold. No automatic boat or island-state detection is used.");
+            QuickWithdrawKey = Config.Bind("Economy", "QuickWithdrawKey", new KeyboardShortcut(KeyCode.E), "Withdraw native Banker coins up to the active 200/1000-coin player wallet threshold; does not apply the AutoBuy bank reserve.");
             CoinBagScaleValue = Config.Bind("Economy", "CoinBagScale", 0.14f, "Fixed uniform runtime scale for the native Coins bag prefab and its child colliders. Gems are isolated and never scaled.");
             IndependentArcherCap = Config.Bind("AutoBanker", "IndependentArcherCap", 100, "Target for independent Archers only; Knight-attached Archers are tracked separately and available native escort slots add to bow demand.");
             EnablePerformanceDiagnostics = Config.Bind("Diagnostics", "EnablePerformanceDiagnostics", false,
