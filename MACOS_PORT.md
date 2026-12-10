@@ -6,7 +6,11 @@
 - Existing `Kingdom.BeggarCamps` are refreshed during playable runtime ticks so settings cover camps present during save-load/island transitions. Active configuration is set to `MaxBeggars = 20` and `SpawnIntervalSeconds = 1` after persistent backup.
 - Audio logs showed no Unity/BepInEx audio errors. Static tracing found no sound calls in economic Wallet transfers. AutoBuy directly invokes `PayableShop.Pay()`, which triggers its animator and item particle but skips the native `Payable.PerformPay()` `soundOnPay` call. There is no demonstrated repeating sound call to suppress; a sound event inside the shop's `OnBuy` animation remains unverified.
 - The closed session provides no live `AudioSource` count or frame-time sample, and current logs do not record either. Audio-source concurrency and its performance impact remain unmeasured.
-- Build and install status for this change is recorded below after compilation. The game was not started, and no tests, harness, smoke test, gameplay or save modification was performed.
+- Release build against the installed Kingdom Two Crowns 2.5.2 / Steam build `27257709`, Unity `6000.3.8f1`, Mono / Apple Silicon succeeded with zero warnings and zero errors. No tests, harness, smoke test, gameplay or save modification was performed, and the game was not launched.
+- Installed while a fresh process check found no Kingdom/Unity process. The active config now has `Camps.MaxBeggars = 20` and `Camps.SpawnIntervalSeconds = 1`; only those settings and the camp help text were changed.
+- The installed DLL matches the Release output SHA-256 `54655c9aaa24f7d2a8d22ee724fbdc7a8c05e57d71be3387b65f9870ce9d7751`. A plugin-directory search found exactly one active `BetterKingdom.dll`.
+- Persistent pre-install backup: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.1.0-alpha.1-before-faster-camps-20261211`; `restore.sh` restores the previous DLL and configuration. Saves and game assets were not touched.
+- Source and documentation were committed and pushed on `macos-port` as `75c50a0` (`feat: speed up native beggar camps`).
 
 ## 2.1.0-alpha.1 update — 2026-12-10
 
