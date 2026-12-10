@@ -70,17 +70,22 @@ namespace BetterKingdom.Collectors
             TryTransferPlayerWallet(kingdom, game, kingdom.playerTwo);
         }
 
-        internal static void TickInput()
+        internal static bool TickInput()
         {
             if (Plugin.WalletModeToggle == null || Plugin.TravelWalletMode == null ||
-                !Plugin.WalletModeToggle.Value.IsDown()) return;
+                !Plugin.WalletModeToggle.Value.IsDown()) return false;
             Plugin.TravelWalletMode.Value = !Plugin.TravelWalletMode.Value;
             Plugin.SaveConfiguration();
             VillageHUDRenderer.InvalidateStatistics();
             int limit = ActiveWalletCoinLimit;
             Plugin.LogSource?.LogInfo("AutoDeposit wallet mode changed: " +
                 (Plugin.TravelWalletMode.Value ? "Travel" : "Normal") + " (" + limit + " coins). Mode saved to Better Kingdom config.");
-            if (Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value) Tick();
+            if (Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value)
+            {
+                try { Tick(); }
+                catch (Exception ex) { ReportException("wallet mode toggle reconciliation", ex); }
+            }
+            return true;
         }
 
         private static void TryTransferPlayerWallet(Kingdom kingdom, Game game, Player player)

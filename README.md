@@ -21,7 +21,7 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | Army / Knights | Native Army tuning hooks are included. Native Knight formation and commands are retained. The separate SmartKnightFormationPlanner source is not compiled into this DLL. |
 | Enhanced Statues | Included behind a master gate and native campaign blessing checks. Archer precision, Farmer work time, Builder wall maximum HP and Builder repair time are configurable. The Archer values are native perfect-shot probability settings, not guaranteed hit rates. No custom Knight-statue tactical bonus is claimed. |
 | Wall integrity/history | Included. The HUD reads native wall state and destruction history hooks; repair behavior remains native. Validate values and repair visibility in the target game. |
-| Wallet and coin-bag visual | F6 toggles a persisted AutoDeposit threshold between 200 and 1000 coins. An unavailable bank leaves surplus in the wallet; no automatic withdrawal occurs. Wallet capacity remains 10000 and coin visuals use a separate fixed runtime scale of 0.14; gems are isolated from scaling. |
+| Wallet and coin-bag visual | Q toggles a persisted AutoDeposit threshold between 200 and 1000 coins. An unavailable bank leaves surplus in the wallet; no automatic withdrawal occurs. Wallet capacity remains 10000 and coin visuals use a separate fixed runtime scale of 0.14; gems are isolated from scaling. |
 | NPC Banking | Reconciles Farmer, Worker and independent Archer coin wallets at most once per second; each retains the ceiling of half its actual native capacity. Only an unambiguous active Banker is used. Knight/escort, player, special-unit and ambiguous wallets are excluded. Transfers are verified and rollback is conservative; these paths need manual gameplay validation. |
 | Larger Camps | Included with configurable native camp capacity and interval. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
@@ -32,7 +32,7 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 
 - `AutoBanker.IndependentArcherCap = 100`
 - `Economy.TravelMode = false` selects Normal (200 coins); `true` selects Travel (1000 coins).
-- `Economy.WalletModeToggle = F6`
+- `Economy.WalletModeToggle = Q`
 - `Economy.CoinBagScale = 0.14`
 - Existing player capacity remains `10000`; the active bank reserve remains `200`. The active local configuration keeps the previously enabled AutoBanker, AutoRecruitment, automatic purchases, persistence and AutoDeposit settings.
 
