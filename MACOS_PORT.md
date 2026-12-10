@@ -1,5 +1,13 @@
 # macOS Apple Silicon port status
 
+## Faster Beggar Camps and audio review — 2026-12-11
+
+- Source defaults are 20 beggars per native camp and one second between spawns. The integration dynamically resolves `BeggarCamp`'s compiler-generated `SlowUpdate` iterator and adjusts its hardcoded five-second scan so the configured interval is total elapsed spawn cadence. It preserves native `SpawnBeggar`, tutorial gating, recruitment and the native five-unit horizontal population grouping. A Harmony prefix checks the live nearby Beggar count immediately before spawn and withholds creation at capacity or when the count cannot be verified.
+- Existing `Kingdom.BeggarCamps` are refreshed during playable runtime ticks so settings cover camps present during save-load/island transitions. Active configuration is set to `MaxBeggars = 20` and `SpawnIntervalSeconds = 1` after persistent backup.
+- Audio logs showed no Unity/BepInEx audio errors. Static tracing found no sound calls in economic Wallet transfers. AutoBuy directly invokes `PayableShop.Pay()`, which triggers its animator and item particle but skips the native `Payable.PerformPay()` `soundOnPay` call. There is no demonstrated repeating sound call to suppress; a sound event inside the shop's `OnBuy` animation remains unverified.
+- The closed session provides no live `AudioSource` count or frame-time sample, and current logs do not record either. Audio-source concurrency and its performance impact remain unmeasured.
+- Build and install status for this change is recorded below after compilation. The game was not started, and no tests, harness, smoke test, gameplay or save modification was performed.
+
 ## 2.1.0-alpha.1 update — 2026-12-10
 
 - BepInEx metadata is `2.1.0`; package/informational version is `2.1.0-alpha.1`.

@@ -209,10 +209,10 @@ namespace BetterKingdom.Collectors
 
             EnableLargerCamps = Config.Bind("Camps", "Enabled", true,
                 "Apply configurable BeggarCamp capacity and spawn interval; legacy DewMods LargerCamps suppresses this hook.");
-            MaxBeggarCampPopulation = Config.Bind("Camps", "MaxBeggars", 10,
-                "Maximum beggars in each native camp, bounded to 1..20.");
-            BeggarCampSpawnInterval = Config.Bind("Camps", "SpawnIntervalSeconds", 5f,
-                "Native beggar camp spawn interval in seconds, bounded to 5..600.");
+            MaxBeggarCampPopulation = Config.Bind("Camps", "MaxBeggars", 20,
+                "Maximum beggars in each native camp, bounded to 1..20; existing camps are refreshed after world loads and island changes.");
+            BeggarCampSpawnInterval = Config.Bind("Camps", "SpawnIntervalSeconds", 1f,
+                "Native beggar camp spawn interval in seconds, bounded to 0.1..600; the native scan is adjusted so this is the total spawn cadence.");
 
             AutoBankerPersistence.Configure(Paths.ConfigPath);
             LogAutoBankerConfiguration();
@@ -228,6 +228,11 @@ namespace BetterKingdom.Collectors
             {
                 Harmony = new Harmony("betterkingdom.collectors");
                 Harmony.PatchAll(typeof(Plugin).Assembly);
+                try { LargerCampsIntegration.InstallSpawnCadencePatch(Harmony); }
+                catch (Exception ex)
+                {
+                    Log.LogError("Native BeggarCamp cadence patch could not be installed; spawn capacity/recruitment remain native, but the original five-second scan remains: " + ex.GetBaseException().Message);
+                }
                 if (EnableGreedDiagnostics.Value && !GreedWaveDiagnostics.HookAvailable)
                     Log.LogWarning("Greed diagnostics requested, but the exact native Director.ScheduleWaveToday(Wave, Side, Single) target was not found; no wave observer was installed.");
                 if (WallDestructionHistory.HookAvailable)

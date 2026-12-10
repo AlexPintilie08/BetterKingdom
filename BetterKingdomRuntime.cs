@@ -112,6 +112,7 @@ namespace BetterKingdom.Collectors
                 ResetWorldCaches();
                 return;
             }
+            LargerCampsIntegration.ApplyToKingdom(kingdom);
             if (Menu.IsMenuShown || Time.timeScale <= 0f) return;
 
             int kingdomId = kingdom.GetInstanceID();

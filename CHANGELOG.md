@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — 2026-12-11
+
+### Changed
+
+- Faster Beggar Camps now default to 20 beggars per camp and a one-second native spawn cadence. The old five-second scan is adjusted dynamically; the native tutorial gate, population scan, `SpawnBeggar` flow and recruitment behavior remain in control. A fresh live population check immediately before native spawn withholds creation at the configured cap.
+- Existing camps are refreshed from the live Kingdom during the runtime tick, covering save loads and island changes. The interval is configurable from 0.1 to 600 seconds and is interpreted as the total cadence, rather than being added after the native scan.
+
+### Audio investigation
+
+- BepInEx and Unity logs contained no audio errors. AutoDeposit, NPC Banking and Quick Withdraw mutate currency through `Wallet.AddCurrency` / `RemoveCurrency`, which do not call the native pickup, drop or payment sound methods. AutoBuy calls `PayableShop.Pay()` directly; it triggers the native `OnBuy` animator and item particle but bypasses `Payable.PerformPay()` and its `soundOnPay` call. No audio was muted because the inspected code does not establish a repeated sound source; audio events embedded in the shop animation remain a manual-inspection possibility.
+- The closed session provides no live `AudioSource` count or frame-time sample, and the existing logs do not record either; source count and audio-related performance impact therefore remain unmeasured.
+- No game launch, test, harness, smoke session, gameplay, or save modification was performed for this update.
+
 ## 2.1.0-alpha.1 — 2026-12-10
 
 ### Added
