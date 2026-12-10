@@ -238,7 +238,7 @@ namespace BetterKingdom.Collectors
                     PendingStartingPlayerCoins == 0 && PendingStartingStock == 0 && PendingShopType == -1 &&
                     PendingShopPositionX == 0f && PendingIslandIndex == -1;
             return PendingAmount > 0 && PendingDay >= 0 && PendingStartingBalance >= PendingAmount &&
-                PendingStartingPlayerCoins >= 0 && PendingStartingStock >= 0 && PendingShopType >= 0 && PendingShopType < 15 &&
+                    PendingStartingPlayerCoins >= 0 && PendingStartingStock >= 0 && PendingShopType >= 0 && PendingShopType < 15 &&
                 !float.IsNaN(PendingShopPositionX) && !float.IsInfinity(PendingShopPositionX) &&
                 Guid.TryParse(PendingToken, out Guid token) && token != Guid.Empty;
         }

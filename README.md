@@ -1,6 +1,6 @@
-# Better Kingdom 2.0.0-alpha.1
+# Better Kingdom 2.1.0-alpha.1
 
-This alpha continues the v1.9.63 source baseline on the `macos-port` branch. Its release name remains `2.0.0-alpha.1`; BepInEx 5 metadata uses the valid `System.Version` value `2.0.0`. The local Steam installation has since updated to build `27257709` (game log version `2.5.2`, revision `25953`); see [MACOS_PORT.md](MACOS_PORT.md) for the current target and validation state.
+This alpha continues the v1.9.63 source baseline on `macos-port`. BepInEx metadata uses the valid numeric version `2.1.0`; the package label is `2.1.0-alpha.1`. The local Steam target is Kingdom Two Crowns 2.5.2, build `27257709`, Unity `6000.3.8f1`, Mono on Apple Silicon. See [MACOS_PORT.md](MACOS_PORT.md) for the current build and validation state.
 
 Standalone BepInEx plugin for Kingdom Two Crowns. The Windows build targets BepInEx 6 IL2CPP and .NET 6; the experimental macOS alpha targets BepInEx 5 Mono and .NET Standard 2.1. Both use Harmony and have no compile-time dependency on another mod's DLL.
 
@@ -10,21 +10,31 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 
 | System | Current status |
 |---|---|
-| VillageHUD | Pixel-art text renderer shows coins, gems, bank balance, available villagers and tools, Farmers / plots, Builders / 100, Archers and Knight followers, plus AutoBuy and AutoDeposit states. Scene scans share a per-frame cache. Layout still needs in-game review. |
+| VillageHUD | Pixel-art renderer shows coins against the active 200/1000 threshold, bank balance, villagers and tools, Farmers / plots, Builders / 100, independent and Knight-attached Archers, Bakery stock/capacity when present, and concise AutoBuy blockers. Layout still needs in-game review. |
 | DayClock | Guarded integrated clock renderer is included and config-gated. It waits for a playable kingdom and suppresses itself when the inspected original DayClock plugin is present. |
-| AutoBanker | AutoBuy rotates among eligible Scythe, Hammer and Bow shops, skipping shops that are full, busy, unavailable or unaffordable. Farmers follow usable plots, Builders target 100, and Archer purchases use remaining unreserved Peasants without a numeric target. Each outstanding tool reserves one Peasant. Routine checks run every 0.5 seconds by default with a minimum of 0.1 seconds. Fully confirmed purchases schedule the next evaluation after 0.05 seconds. Native payments run serially and preserve the configurable 200-coin bank reserve. AutoBanker and automatic purchases default to disabled. |
+| AutoBanker | Round-robin AutoBuy uses native Scythe, Hammer, Bow and Bakery shops. Farmers follow usable plots, Builders target 100, and independent Archers target a configurable 100 plus currently free native Knight escort slots. Existing Knight Archers are counted separately and unclaimed bows are included. Bakery stock is filled to each shop's native capacity for one coin per bread; bread does not reserve a Peasant. Full, busy, unavailable, malformed or unaffordable shops are skipped. Transactions remain native, serial, ledger-backed and preserve 200 bank coins. AutoBuy defaults to disabled. |
 | AutoBanker baseline runtime evidence | The 2026-11-28 v1.9.63 BepInEx log contains 102 confirmed purchases and exact bank/wallet reconciliation. It predates this alpha's no-ceiling rules and is historical baseline evidence only; it does not validate the current code. |
 | Compact Archer wall defense | Included and enabled by the current installation. The Harmony integration normalizes independent defensive Archer guard depth at the native assignment source and uses cached solid-wall geometry. Knight escorts, towers and other roles are filtered. Native shooting and projectile collision remain in control. Runtime summaries exist; convergence and combat quality are gameplay-dependent. |
-| Smart Archer target selection | Source is included, but the feature defaults to disabled pending controlled gameplay validation. |
-| SmartWorkers | Geographic distribution and commanded-job dispatch are included. Dispatch is experimental and respects native job state; do not treat planner presence as proof of optimal construction or repair in every situation. |
+| Smart Archer target selection | Existing shot-time selector remains opt-in and disabled by default. It does not provide the requested health/damage-aware threat coordinator or projectile-in-flight accounting. |
+| SmartWorkers | Geographic distribution and the existing player-commanded native job dispatcher remain. A travel/retreat/wave-aware exterior construction safety gate was not implemented; the existing dispatcher is not claimed to be safe under all night and Blood Moon conditions. |
+| Max Upgrade | Not implemented. No resumable, pre-paid native upgrade queue was identified that could safely reconcile interruptions, destruction, island changes and save reloads. |
 | Army / Knights | Native Army tuning hooks are included. Native Knight formation and commands are retained. The separate SmartKnightFormationPlanner source is not compiled into this DLL. |
 | Enhanced Statues | Included behind a master gate and native campaign blessing checks. Archer precision, Farmer work time, Builder wall maximum HP and Builder repair time are configurable. The Archer values are native perfect-shot probability settings, not guaranteed hit rates. No custom Knight-statue tactical bonus is claimed. |
 | Wall integrity/history | Included. The HUD reads native wall state and destruction history hooks; repair behavior remains native. Validate values and repair visibility in the target game. |
-| Wallet and coin-bag visual | AutoDeposit keeps up to 200 player coins by transferring only exact surplus into the live native Banker. Gems are untouched; no automatic withdrawal occurs; an unresolved bank leaves the wallet unchanged. Technical wallet capacity remains 10000. Coin size uses its fixed 500-coin visual calibration, independent of the economic threshold. |
+| Wallet and coin-bag visual | F6 toggles a persisted AutoDeposit threshold between 200 and 1000 coins. An unavailable bank leaves surplus in the wallet; no automatic withdrawal occurs. Wallet capacity remains 10000 and coin visuals use a separate fixed runtime scale of 0.14; gems are isolated from scaling. |
+| NPC Banking | Reconciles Farmer, Worker and independent Archer coin wallets at most once per second; each retains the ceiling of half its actual native capacity. Only an unambiguous active Banker is used. Knight/escort, player, special-unit and ambiguous wallets are excluded. Transfers are verified and rollback is conservative; these paths need manual gameplay validation. |
 | Larger Camps | Included with configurable native camp capacity and interval. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
 | Collector system | Collector AI, shop, bag, economy, NPC, graphics and persistence files remain in the source tree, but are excluded from the main project's explicit Compile list. The integrated shop and standalone prototype are not active features of this DLL. Collector recruitment, purchases, collection and Banker deposits are not provided by v1.9.63. |
-| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The last session confirmed plugin startup, the runtime drivers and live bank reads. The current build uses the game's Newtonsoft.Json for the AutoBuy campaign ledger. Deposit and purchase confirmation await manual play. |
+| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The 2.1.0-alpha.1 Release DLL compiles with zero warnings and errors against the local game. No game launch, tests or gameplay validation were run for this update. |
+
+## 2.1 configuration additions
+
+- `AutoBanker.IndependentArcherCap = 100`
+- `Economy.TravelMode = false` selects Normal (200 coins); `true` selects Travel (1000 coins).
+- `Economy.WalletModeToggle = F6`
+- `Economy.CoinBagScale = 0.14`
+- Existing player capacity remains `10000`; the active bank reserve remains `200`. The active local configuration keeps the previously enabled AutoBanker, AutoRecruitment, automatic purchases, persistence and AutoDeposit settings.
 
 ## Build requirements
 

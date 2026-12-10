@@ -21,20 +21,14 @@ namespace BetterKingdom.Collectors
         [HarmonyPrefix]
         private static void BeforeCurrencyBagInit(CurrencyBag __instance)
         {
-            bool extendedBagEnabled = Plugin.EnableExtendedPlayerBag != null && Plugin.EnableExtendedPlayerBag.Value;
-            bool autoDepositEnabled = Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value;
-            if (!extendedBagEnabled && !autoDepositEnabled) return;
-
-            int visualCalibrationCapacity = autoDepositEnabled
-                ? CoinBagScaleRules.VisualCalibrationCapacity
-                : Plugin.PlayerBagCapacityValue == null
-                    ? PlayerBagCapacityRules.DefaultCapacity
-                    : PlayerBagCapacityRules.NormalizeTarget(Plugin.PlayerBagCapacityValue.Value);
             float targetScale;
-            if (!CoinBagScaleRules.TryGetScale(visualCalibrationCapacity, out targetScale))
+            float requestedScale = Plugin.CoinBagScaleValue == null
+                ? CoinBagScaleRules.DefaultFixedScale : Plugin.CoinBagScaleValue.Value;
+            if (!CoinBagScaleRules.TryNormalizeFixedScale(requestedScale, out targetScale))
             {
-                Report("unsupported-capacity-" + visualCalibrationCapacity, true,
-                    "Native coin purse scaling is calibrated for the fixed 500-coin visual reference or legacy 10,000 technical capacity; configured target=" + visualCalibrationCapacity + ", so native coin visuals are retained.");
+                Report("invalid-scale-" + requestedScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture), true,
+                    "Configured CoinBagScale must be finite and between " + CoinBagScaleRules.MinimumFixedScale +
+                    " and " + CoinBagScaleRules.MaximumFixedScale + "; native visuals are retained.");
                 return;
             }
 
@@ -104,14 +98,11 @@ namespace BetterKingdom.Collectors
                 int gemBaseId = gemBasePrefab.transform.GetInstanceID();
                 int gemBiomeId = gemBiomePrefab == null || gemBiomePrefab.transform == null ? 0 : gemBiomePrefab.transform.GetInstanceID();
                 string key = "applied-" + baseId + "-" + biomeId;
-                string calibrationDescription = autoDepositEnabled
-                    ? "fixed 500-coin visual reference, independent of AutoDeposit's " + AutoDepositRules.DefaultWalletCoinLimit + "-coin threshold"
-                    : "technical capacity " + visualCalibrationCapacity;
                 Report(key, false,
-                    "Native CurrencyBag coin visuals calibrated before Init using " + calibrationDescription + ": base prefab=" + baseId +
+                    "Native CurrencyBag Coins prefab received fixed runtime scale " + targetScale.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture) +
+                    " before Init; root transform scaling also applies to child renderer/collider transforms: base prefab=" + baseId +
                     ", active biome prefab=" + (biomeId == 0 ? "none" : biomeId.ToString()) +
                     ", isolated Gems prefab=" + gemBaseId + "/" + (gemBiomeId == 0 ? "none" : gemBiomeId.ToString()) +
-                    ", target scale=" + targetScale.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture) +
                     ", updated=" + (baseChanged || biomeChanged) + "; Gems and currency balances were not changed.");
             }
             catch (Exception ex)

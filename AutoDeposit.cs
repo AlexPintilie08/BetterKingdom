@@ -34,6 +34,13 @@ namespace BetterKingdom.Collectors
         private static int _suspensionDepth;
         private static float _nextSuccessLog;
 
+        internal static int ActiveWalletCoinLimit
+        {
+            get { return AutoDepositRules.ResolveWalletCoinLimit(Plugin.TravelWalletMode != null && Plugin.TravelWalletMode.Value); }
+        }
+
+        internal static bool IsSuspended { get { return _suspensionDepth > 0; } }
+
         private sealed class SuspensionLease : IDisposable
         {
             private bool _disposed;
@@ -61,6 +68,19 @@ namespace BetterKingdom.Collectors
             if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0) return;
             TryTransferPlayerWallet(kingdom, game, kingdom.playerOne);
             TryTransferPlayerWallet(kingdom, game, kingdom.playerTwo);
+        }
+
+        internal static void TickInput()
+        {
+            if (Plugin.WalletModeToggle == null || Plugin.TravelWalletMode == null ||
+                !Plugin.WalletModeToggle.Value.IsDown()) return;
+            Plugin.TravelWalletMode.Value = !Plugin.TravelWalletMode.Value;
+            Plugin.SaveConfiguration();
+            VillageHUDRenderer.InvalidateStatistics();
+            int limit = ActiveWalletCoinLimit;
+            Plugin.LogSource?.LogInfo("AutoDeposit wallet mode changed: " +
+                (Plugin.TravelWalletMode.Value ? "Travel" : "Normal") + " (" + limit + " coins). Mode saved to Better Kingdom config.");
+            if (Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value) Tick();
         }
 
         private static void TryTransferPlayerWallet(Kingdom kingdom, Game game, Player player)
@@ -101,7 +121,8 @@ namespace BetterKingdom.Collectors
             if (walletId == 0 || BusyWallets.Contains(walletId)) return;
 
             int coins = wallet.Coins;
-            if (coins <= AutoDepositRules.DefaultWalletCoinLimit) return;
+            int coinLimit = ActiveWalletCoinLimit;
+            if (coins <= coinLimit) return;
             bool worldAuthority = NetworkBigBoss.HasWorldAuth;
             bool localAuthority = player.hasLocalAuthority;
             if (!worldAuthority || !localAuthority)
@@ -131,13 +152,13 @@ namespace BetterKingdom.Collectors
 
             int amount, bankAfter;
             if (!AutoDepositRules.TryPlan(coins, nonCoinTotal, total, bankBefore, true, true,
-                _suspensionDepth > 0, AutoDepositRules.DefaultWalletCoinLimit, out amount, out bankAfter) || amount <= 0)
+                _suspensionDepth > 0, coinLimit, out amount, out bankAfter) || amount <= 0)
             {
                 string details = "coins=" + coins + ", non-coin total=" + nonCoinTotal +
                     ", wallet total=" + total + ", bank=" + bankBefore + ".";
                 if ((long)coins + nonCoinTotal != total)
                     ReportFailure("wallet-total-mismatch", "native wallet total does not match the currency balances: " + details);
-                else if ((long)bankBefore + coins - AutoDepositRules.DefaultWalletCoinLimit > int.MaxValue)
+                else if ((long)bankBefore + coins - coinLimit > int.MaxValue)
                     ReportFailure("bank-overflow", "surplus would overflow the live Banker balance: " + details);
                 else
                     ReportFailure("plan-rejected", "transfer preflight could not produce a positive deposit: " + details);
@@ -163,7 +184,7 @@ namespace BetterKingdom.Collectors
                 if (!NonCoinBalancesMatch(wallet, nonCoinBalances) ||
                     !AutoDepositRules.IsExactConservedTransfer(coins, nonCoinTotal, total, bankBefore,
                     wallet.Coins, nonCoinTotal, wallet.TotalCurrency, bankActual, amount) ||
-                    wallet.Coins != AutoDepositRules.DefaultWalletCoinLimit)
+                    wallet.Coins != coinLimit)
                     throw new InvalidOperationException("post-deposit Wallet/Banker balances did not match the exact transfer");
             }
             catch (Exception ex)
@@ -181,7 +202,7 @@ namespace BetterKingdom.Collectors
             {
                 _nextSuccessLog = Time.unscaledTime + 15f;
                 Plugin.LogSource.LogInfo("AutoDeposit transferred " + amount + " coins; wallet=" + coins + "->" +
-                    AutoDepositRules.DefaultWalletCoinLimit + "; bank=" + bankBefore + "->" + bankAfter +
+                    coinLimit + "; bank=" + bankBefore + "->" + bankAfter +
                     "; gems=" + gems + " unchanged; source=" + source + ".");
             }
         }
@@ -195,7 +216,8 @@ namespace BetterKingdom.Collectors
                 string message = "AutoDeposit initialized: periodic runtime=" + periodicRuntimeAttached +
                     ", Wallet.SetCurrency postfix=" + setCurrency +
                     ", Wallet.FastSetCurrency postfix=" + fastSetCurrency +
-                    ", threshold=" + AutoDepositRules.DefaultWalletCoinLimit + ".";
+                    ", active threshold=" + ActiveWalletCoinLimit + " (normal=" + AutoDepositRules.DefaultWalletCoinLimit +
+                    ", travel=" + AutoDepositRules.TravelWalletCoinLimit + ").";
                 if (periodicRuntimeAttached && setCurrency && fastSetCurrency) Plugin.LogSource.LogInfo(message);
                 else Plugin.LogSource.LogWarning(message);
             }
@@ -250,7 +272,7 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { ReportException("rollback verification", ex); }
         }
 
-        private static void RefreshNativeBankState(Kingdom kingdom, int balance)
+        internal static void RefreshNativeBankState(Kingdom kingdom, int balance)
         {
             Managers managers = Managers.Inst;
             Castle castle = kingdom == null ? null : kingdom.castle;

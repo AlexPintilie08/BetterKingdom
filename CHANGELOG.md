@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.1.0-alpha.1 — 2026-12-10
+
+### Added
+
+- AutoBanker now targets a configurable cap of 100 independent Archers plus the available native escort slots of active Knights. Archer/Knight links use one shared reciprocal-link resolver for AutoBuy and the HUD; unclaimed bows and the shared unreserved Peasant pool remain part of the demand calculation.
+- F6 toggles a persisted Normal (200 coins) / Travel (1000 coins) AutoDeposit threshold. The active threshold is shown with the wallet balance; returning to Normal immediately reconciles surplus only when a unique live Banker is available.
+- Coins use a fixed, configurable 0.14 runtime scale on the native Coins bag prefab and active biome swap. Gems remain isolated and Wallet.TotalCapacity remains 10000.
+- Native Bakeries are included in round-robin AutoBuy. Bread price is set to one coin, native `Pay()` creates the bread, and stock is reconciled against each shop's own capacity without reserving Peasants. The HUD shows aggregate Bakery stock/capacity when active bakeries are present.
+- NPC Banking reconciles active Farmer, Worker and independent Archer wallets at most once per second. It keeps the ceiling of half each wallet's live native capacity, requires a uniquely resolved live Banker, conserves coins, and leaves uncertain or special-unit wallets unchanged.
+- The existing money HUD can display important AutoBuy blocking codes alongside AutoBuy and AutoDeposit state.
+
+### Changed
+
+- Bakery products now use product-typed validation in the native transaction callback and before/after stock reconciliation. A malformed or full Bakery is skipped while eligible shops in other categories remain available.
+- NPC Banking rollback does not credit the wallet unless the native Banker snapshot is confirmed restored, preventing a speculative refund after a diverged bank balance.
+- Documentation records the scope limits for safe exterior Builder dispatch, the full Archer threat coordinator, and resumable Max Upgrade.
+
+### Not implemented in this alpha
+
+- The time-to-threat/retreat safety gate for exterior construction is not implemented. Existing commanded native job dispatch remains unchanged.
+- Health/damage-aware Archer target coordination and reliable in-flight projectile reservations are not implemented. Existing opt-in shot-time selection remains disabled by default.
+- Max Upgrade is not implemented because no safe native resumable prepayment/queue mechanism was identified for interruptions, destruction, island changes and save reloads.
+
+### Validation
+
+- Release compilation against the locally installed Kingdom Two Crowns Mono assemblies completed with zero warnings and zero errors.
+- No game was launched and no automated tests, harness, smoke session, gameplay, or save modification was performed. The installed build still needs the user's manual in-game validation.
+
 ## 2.0.0-alpha.1 — 2026-12-09
 
 ### Fixed

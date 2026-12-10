@@ -23,7 +23,9 @@ namespace BetterKingdom.Collectors
         private int _islandIndex = -1;
         private int _sceneHandle;
         private AutoBankerPurchaseKind _nextProfession = AutoBankerPurchaseKind.Farmer;
-        private int _lastArcherCount = -1;
+        private ArcherPopulationSnapshot _lastArcherSnapshot;
+        private bool _lastArcherSnapshotAvailable;
+        private bool _lastArcherSnapshotComplete;
         private float _nextArcherSample;
         private float _nextShopDiscoveryLog;
         private string _ledgerCampaignKey;
@@ -41,6 +43,9 @@ namespace BetterKingdom.Collectors
         private int _batchRemainingDeficit;
         private int _batchSpendableCoins;
         private string _batchStopReason;
+        private static string _hudBlockingStatus;
+
+        internal static string HudBlockingStatus { get { return _hudBlockingStatus; } }
 
         private sealed class PurchaseObservation
         {
@@ -52,8 +57,10 @@ namespace BetterKingdom.Collectors
         private struct PlanningShopStock
         {
             internal int UnclaimedTools;
+            internal int BakeryBreads;
             internal int AssociatedDroppables;
             internal bool AmbiguousItemIdentity;
+            internal bool IsBakery;
         }
 
 #if !BETTERKINGDOM_MACOS
@@ -178,10 +185,13 @@ namespace BetterKingdom.Collectors
                 _islandIndex = island;
                 _sceneHandle = sceneHandle;
                 _nextProfession = AutoBankerPurchaseKind.Farmer;
-                _lastArcherCount = -1;
+                _lastArcherSnapshot = default(ArcherPopulationSnapshot);
+                _lastArcherSnapshotAvailable = false;
+                _lastArcherSnapshotComplete = false;
                 _nextArcherSample = 0f;
                 _nextShopDiscoveryLog = 0f;
                 _lastPurchaseBlock = null;
+                _hudBlockingStatus = null;
                 _nextLog = 0f;
                 _ledger = null;
                 _ledgerCampaignKey = null;
@@ -351,21 +361,27 @@ namespace BetterKingdom.Collectors
             if (now >= _nextArcherSample)
             {
                 _nextArcherSample = now + 1f;
-                _lastArcherCount = TryCountActiveArchers(out int archers) ? archers : -1;
+                _lastArcherSnapshotAvailable = ArcherPopulationResolver.TryRead(kingdom,
+                    out _lastArcherSnapshot, out _);
+                _lastArcherSnapshotComplete = _lastArcherSnapshotAvailable && _lastArcherSnapshot.Unresolved == 0;
             }
-            string archerCount = _lastArcherCount < 0 ? "UNKNOWN" : _lastArcherCount.ToString();
+            int independentCap = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
+            string archerCount = !_lastArcherSnapshotAvailable ? "UNKNOWN" :
+                "free=" + _lastArcherSnapshot.Free + "/" + independentCap + "; Knight=" + _lastArcherSnapshot.KnightAttached +
+                "; escort-slots=" + _lastArcherSnapshot.AvailableKnightSlots + "; unresolved=" + _lastArcherSnapshot.Unresolved;
             SetSummary("Farmers", farmers + " / " + farmPlots);
             SetSummary("Builders", workers + " / " + workerTarget);
-            SetSummary("Archers", archerCount + " (unlimited; including Knight followers)");
+            SetSummary("Archers", archerCount);
             SetSummary("FarmPlots", farmPlots);
-            Smoke("SMOKE-010", "PASS", "Farmers=" + farmers + "; Builders=" + workers + "; Archers(including Knight followers)=" + archerCount +
+            Smoke("SMOKE-010", "PASS", "Farmers=" + farmers + "; Builders=" + workers + "; Archers=" + archerCount +
                 "; usableFarmPlots=" + farmPlots + ".");
             Smoke("SMOKE-011", farmers >= farmPlots ? "PASS" : "UNKNOWN", "Farmers=" + farmers + "; targetPlots=" + farmPlots +
                 "; NPC-only deficit=" + Math.Max(0, farmPlots - farmers) + "; outstanding Scythes=UNKNOWN until native shop scan.");
             Smoke("SMOKE-012", workers >= workerTarget ? "PASS" : "UNKNOWN", "Builders=" + workers + "; target=" + workerTarget +
                 "; NPC-only deficit=" + Math.Max(0, workerTarget - workers) + "; outstanding Hammers=UNKNOWN until native shop scan.");
-            Smoke("SMOKE-013", "PASS", "Archers including Knight followers=" + archerCount +
-                "; bow demand follows the shared pool of unreserved Peasants.");
+            Smoke("SMOKE-013", _lastArcherSnapshotComplete ? "PASS" : "UNKNOWN",
+                "Archer demand counts independent Archers against " + independentCap + " plus native free Knight escort slots; " +
+                "bows already bought and unclaimed are included before using the shared unreserved Peasant pool. Snapshot=" + archerCount + ".");
             if (now >= _nextShopDiscoveryLog)
             {
                 _nextShopDiscoveryLog = now + 5f;
@@ -377,7 +393,7 @@ namespace BetterKingdom.Collectors
                 _nextLog = Time.unscaledTime + 60f;
                 LogInfo("read-only targets Farmers=" + farmers + "/" + farmerTarget +
                     ", Builders=" + workers + "/" + workerTarget + ", Archers=" + archerCount +
-                    " (unlimited target; active Archer components include Knight followers); bank=" + bankCoins +
+                    "; bank=" + bankCoins +
                     ", reserve=" + reserve + ".");
             }
 
@@ -444,29 +460,37 @@ namespace BetterKingdom.Collectors
                 "; Hammers=" + outstandingHammers + "; Bows=" + outstandingBows + "; total target tools=" + allOutstandingTools + ".");
 
             int eligiblePeasants;
-            if (!TryCountAvailablePeasants(out eligiblePeasants))
+            bool peasantsKnown = TryCountAvailablePeasants(out eligiblePeasants);
+            if (!peasantsKnown)
             {
+                eligiblePeasants = 0;
                 SetSummary("Peasants", "UNKNOWN");
-                Smoke("SMOKE-014", "UNKNOWN", "Peasant scan failed; no zero value was substituted.", null, true);
-                SetSummary("CanPurchase", "NO");
-                Block("NATIVE_COUNT_UNAVAILABLE", "available Peasant count is UNKNOWN; no purchase attempted");
-                return;
+                Smoke("SMOKE-014", "UNKNOWN", "Peasant scan failed; tool purchases are withheld, but Bakery purchases do not reserve Peasants.", null, true);
             }
-            SetSummary("Peasants", eligiblePeasants);
-            Smoke("SMOKE-014", eligiblePeasants > 0 ? "PASS" : "FAIL", "Available unassigned Peasants=" + eligiblePeasants + ".");
-            int unreservedPeasants = AutoBankerRules.GetUnreservedPeasants(eligiblePeasants, allOutstandingTools);
+            else
+            {
+                SetSummary("Peasants", eligiblePeasants);
+                Smoke("SMOKE-014", eligiblePeasants > 0 ? "PASS" : "FAIL", "Available unassigned Peasants=" + eligiblePeasants + ".");
+            }
+            int unreservedPeasants = peasantsKnown
+                ? AutoBankerRules.GetUnreservedPeasants(eligiblePeasants, allOutstandingTools) : 0;
             int farmerDeficit = AutoBankerRules.Deficit(farmerTarget, farmers, outstandingScythes);
             int workerDeficit = AutoBankerRules.Deficit(workerTarget, workers, outstandingHammers);
-            int archerDeficit = unreservedPeasants;
-            if (_batchActive) _batchRemainingDeficit = unreservedPeasants;
-
-            if (unreservedPeasants <= 0)
+            int archerDeficit = _lastArcherSnapshotComplete
+                ? Math.Min(unreservedPeasants, AutoBankerRules.GetArcherPurchaseDeficit(independentCap,
+                    _lastArcherSnapshot.Free, _lastArcherSnapshot.AvailableKnightSlots, outstandingBows))
+                : 0;
+            int bakeryDeficit;
+            string bakeryReason;
+            if (!TryCountBakeryVacancies(out bakeryDeficit, out bakeryReason))
             {
-                SetSummary("NextPurchase", "NONE (no unreserved Peasants)");
-                Block("NO_AVAILABLE_PEASANTS", "available Peasants=" + eligiblePeasants + "; outstanding native tools=" +
-                    allOutstandingTools + "; unreserved Peasants=0; each outstanding tool reserves one Peasant");
-                return;
+                bakeryDeficit = 0;
+                Smoke("SMOKE-015", "UNKNOWN", "Bakery stock/capacity is unavailable; Bakery purchases are withheld while other purchase categories remain eligible: " + bakeryReason, null, true);
             }
+            else if (!string.IsNullOrEmpty(bakeryReason))
+                Smoke("SMOKE-015", "UNKNOWN", "One or more Bakery entries were withheld from AutoBuy because their native stock/capacity could not be validated: " + bakeryReason, null, true);
+            int totalDemand = AutoBankerRules.TotalDeficit(farmerDeficit, workerDeficit, archerDeficit, bakeryDeficit);
+            if (_batchActive) _batchRemainingDeficit = totalDemand;
             Player player = resolvedPlayer;
             Wallet wallet = resolvedWallet;
             if (player == null || wallet == null || !player.hasLocalAuthority)
@@ -485,9 +509,18 @@ namespace BetterKingdom.Collectors
             while (true)
             {
                 AutoBankerPurchasePlan plan = AutoBankerRules.SelectNextRoundRobin(_nextProfession,
-                    farmerDeficit, workerDeficit, archerDeficit, unavailableShopMask);
+                    farmerDeficit, workerDeficit, archerDeficit, unreservedPeasants, bakeryDeficit, unavailableShopMask);
                 if (plan.Kind == AutoBankerPurchaseKind.None)
                 {
+                    if (totalDemand <= 0)
+                    {
+                        _lastPurchaseBlock = null;
+                        _hudBlockingStatus = null;
+                        SetSummary("NextPurchase", "NONE (all targets met)");
+                        SetSummary("CanPurchase", "NO (no current demand)");
+                        SetSummary("BlockingReason", "NONE (all targets met; Bakery stock is full or absent)");
+                        return;
+                    }
                     SetSummary("NextPurchase", "NONE (no eligible shop)");
                     Block("SHOP_UNAVAILABLE", skippedShops ?? "no eligible shop for current demand");
                     return;
@@ -546,8 +579,11 @@ namespace BetterKingdom.Collectors
                     return;
                 }
 
-                int plannedPurchases = AutoBankerRules.GetMaximumBatchPurchaseCount(plan.Deficit,
-                    eligiblePeasants, allOutstandingTools, shopMaxItems, associatedDroppables, bankCoins, reserve, price);
+                int plannedPurchases = plan.Kind == AutoBankerPurchaseKind.Bakery
+                    ? AutoBankerRules.GetMaximumBatchBakeryPurchaseCount(shopMaxItems - associatedDroppables,
+                        shopMaxItems, associatedDroppables, bankCoins, reserve, price)
+                    : AutoBankerRules.GetMaximumBatchPurchaseCount(plan.Deficit,
+                        eligiblePeasants, allOutstandingTools, shopMaxItems, associatedDroppables, bankCoins, reserve, price);
                 int selectedShopInstanceId = SafeInstanceId(shop);
                 SetSummary("ShopFound", "YES (" + shopTag + ", instanceId=" + selectedShopInstanceId + ")");
                 Smoke("SMOKE-015", "PASS", "Selected shop=" + shopTag + "; instanceId=" + selectedShopInstanceId + ".");
@@ -559,7 +595,7 @@ namespace BetterKingdom.Collectors
 
                 BeginBatch(kingdomId, sceneHandle, island, day, eligiblePeasants,
                     outstandingScythes, outstandingHammers, outstandingBows,
-                    farmerDeficit, workerDeficit, archerDeficit, bankCoins, spendableBankCoins,
+                    farmerDeficit, workerDeficit, archerDeficit, bakeryDeficit, totalDemand, bankCoins, spendableBankCoins,
                     plan.Kind, plannedPurchases);
 
                 bool tryAnotherShop;
@@ -660,17 +696,19 @@ namespace BetterKingdom.Collectors
                 case AutoBankerPurchaseKind.Farmer: return PayableShop.ShopType.Scythe;
                 case AutoBankerPurchaseKind.Worker: return PayableShop.ShopType.Hammer;
                 case AutoBankerPurchaseKind.Archer: return PayableShop.ShopType.Bow;
+                case AutoBankerPurchaseKind.Bakery: return PayableShop.ShopType.ShopArtisan;
                 default: throw new ArgumentOutOfRangeException(nameof(kind));
             }
         }
 
         [HideFromIl2Cpp]
-        private static bool TryFindNativeShop(PayableShop.ShopType type, out PayableShop selected, out string reason)
+        private bool TryFindNativeShop(PayableShop.ShopType type, out PayableShop selected, out string reason)
         {
             selected = null;
             reason = "NO_ELIGIBLE_NATIVE_SHOP: no eligible native shop is active";
             string nativeTag = GetNativeShopTag(type);
-            if (nativeTag == null) { reason = "UNSUPPORTED_SHOP_TYPE: only Scythe, Hammer, and Bow are accepted"; return false; }
+            if (nativeTag == null) { reason = "UNSUPPORTED_SHOP_TYPE: no native tag is defined for " + type; return false; }
+            bool bakeryShop = type == PayableShop.ShopType.ShopArtisan;
 
             Scene activeScene;
             try
@@ -707,6 +745,7 @@ namespace BetterKingdom.Collectors
             int matchingNativeCount = 0;
             int availableCount = 0;
             int busyCount = 0;
+            string bakeryIssue = null;
             for (int i = 0; i < objects.Length; i++)
             {
                 PayableShop shop = null;
@@ -735,24 +774,31 @@ namespace BetterKingdom.Collectors
                     if (tag == null)
                     {
                         reason = "SHOP_COMPONENT_MISSING: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" + instanceId;
-                        return false;
+                        if (!bakeryShop) return false;
+                        continue;
                     }
                     if (tag.type != type)
                     {
                         reason = "SHOP_TAG_TYPE_MISMATCH: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" +
                             instanceId + "; GameObject tag=" + nativeTag + "; ShopTag.type=" + tag.type + "; expected=" + type;
-                        return false;
+                        if (!bakeryShop) return false;
+                        continue;
                     }
 
-                    component = "PayableShop.itemPrefab";
-                    method = "TryCast<DroppableTool>";
-                    DroppableTool prefab = shop.itemPrefab == null ? null : shop.itemPrefab.TryCast<DroppableTool>();
-                    if (prefab == null || shop.maxItems <= 0)
+                    component = bakeryShop ? "Baker/PayableShop.itemPrefab" : "PayableShop.itemPrefab";
+                    method = bakeryShop ? "GetComponent<Baker>/native bread prefab" : "TryCast<DroppableTool>";
+                    bool validProduct = bakeryShop
+                        ? owner.GetComponent<Baker>() != null && shop.itemPrefab != null && shop.maxItems > 0
+                        : (shop.itemPrefab != null && shop.itemPrefab.TryCast<DroppableTool>() != null && shop.maxItems > 0);
+                    if (!validProduct)
                     {
                         reason = "SHOP_INVALID: component=PayableShop; method=TryFindNativeShop; phase=shop-selection; instanceId=" +
-                            instanceId + "; native tool prefab or stock capacity is invalid";
-                        return false;
+                            instanceId + "; native " + (bakeryShop ? "Baker/bread prefab" : "tool prefab") + " or stock capacity is invalid";
+                        if (!bakeryShop) return false;
+                        continue;
                     }
+                    if (bakeryShop && (!BakeryPricePolicy.TrySetBreadPrice(shop, out _) ||
+                        shop.Currency != CurrencyType.Coins || shop.Price != 1)) continue;
 
                     component = "PayableShop._workableBuilding";
                     method = "UnderConstruction";
@@ -760,7 +806,8 @@ namespace BetterKingdom.Collectors
                     if (building != null && building.UnderConstruction)
                     {
                         reason = "SHOP_UNDER_CONSTRUCTION: component=PayableShop; method=UnderConstruction; phase=shop-selection; instanceId=" + instanceId;
-                        return false;
+                        if (!bakeryShop) return false;
+                        continue;
                     }
 
                     matchingNativeCount++;
@@ -772,16 +819,25 @@ namespace BetterKingdom.Collectors
                         continue;
                     }
 
+                    if (bakeryShop)
+                    {
+                        if (!TryGetPlanningShopStock(shop, out _, out int breadStock, out string stockReason))
+                        { reason = "BAKERY_STOCK_UNKNOWN: " + stockReason; continue; }
+                        if (AutoBankerRules.GetAvailableShopSlots(shop.maxItems, breadStock) <= 0) continue;
+                    }
+
                     availableCount++;
                     selected = shop;
                 }
                 catch (Exception ex)
                 {
                     reason = FormatShopSelectionException(component, method, instanceId, ex);
+                    if (bakeryShop) { bakeryIssue = reason; continue; }
                     return false;
                 }
             }
 
+            if (bakeryShop && availableCount > 0) return true;
             if (availableCount == 1) return true;
             selected = null;
             reason = availableCount > 1
@@ -789,6 +845,7 @@ namespace BetterKingdom.Collectors
                 : busyCount > 0
                     ? "SHOP_BUSY: matching native " + type + " shop has a human transaction in progress"
                     : "NO_ELIGIBLE_NATIVE_SHOP: no active native " + type + " shop in the active scene passed tag, ShopTag, prefab, and stock-capacity validation; matchingNativeCount=" + matchingNativeCount;
+            if (bakeryIssue != null) reason += "; BakeryValidation=" + bakeryIssue;
             return false;
         }
 
@@ -813,7 +870,50 @@ namespace BetterKingdom.Collectors
                 case PayableShop.ShopType.Scythe: return "ShopScythe";
                 case PayableShop.ShopType.Hammer: return "ShopHammer";
                 case PayableShop.ShopType.Bow: return "ShopBow";
+                case PayableShop.ShopType.ShopArtisan: return "ShopArtisan";
                 default: return null;
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private bool TryCountBakeryVacancies(out int vacancies, out string reason)
+        {
+            vacancies = 0;
+            reason = null;
+            try
+            {
+                Scene activeScene = SceneManager.GetActiveScene();
+                if (!activeScene.IsValid() || !activeScene.isLoaded)
+                { reason = "active playable scene is unavailable"; return false; }
+                var shops = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
+                if (shops == null) { reason = "Unity returned no PayableShop collection"; return false; }
+                for (int i = 0; i < shops.Length; i++)
+                {
+                    PayableShop shop = shops[i] == null ? null : shops[i].TryCast<PayableShop>();
+                    if (shop == null || shop.gameObject == null || shop.GetComponent<Baker>() == null ||
+                        !shop.isActiveAndEnabled || !shop.gameObject.activeInHierarchy) continue;
+                    Scene scene = shop.gameObject.scene;
+                    if (!scene.IsValid() || !scene.isLoaded || scene.handle != activeScene.handle) continue;
+                    ShopTag tag = shop.GetComponent<ShopTag>();
+                    if (tag == null || tag.type != PayableShop.ShopType.ShopArtisan)
+                    { reason = "an active Baker has no matching native ShopArtisan ShopTag"; continue; }
+                    WorkableBuilding building = GameAccess.Read<WorkableBuilding>(shop, "_workableBuilding");
+                    if (building != null && building.UnderConstruction) continue;
+                    if (shop.maxItems <= 0)
+                    { reason = "an active Bakery has no positive native stock capacity"; continue; }
+                    if (!TryGetPlanningShopStock(shop, out _, out int associatedItems, out string stockReason))
+                    { reason = "native Bakery stock is ambiguous: " + stockReason; continue; }
+                    int freeSlots = AutoBankerRules.GetAvailableShopSlots(shop.maxItems, associatedItems);
+                    if (freeSlots < 0) { reason = "native Bakery capacity or stock is invalid"; continue; }
+                    long total = (long)vacancies + freeSlots;
+                    vacancies = total > int.MaxValue ? int.MaxValue : (int)total;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = ex.GetType().FullName + ": " + ex.Message;
+                return false;
             }
         }
 
@@ -1075,38 +1175,38 @@ namespace BetterKingdom.Collectors
                 bool bankDebitedExactly = GameAccess.Read<int>(banker, "_stashedCoins") == bankAfter;
                 Smoke("SMOKE-020", bankDebitedExactly ? "PASS" : "FAIL", "Post-Pay Banker balance=" + GameAccess.Read<int>(banker, "_stashedCoins") +
                     "; expected reserved balance=" + bankAfter + "; original=" + bankBefore + "; price=" + price + ".", _activeTransactionId, true);
-                int createdToolCount = -1;
+                int createdProductCount = -1;
                 int associatedDroppablesAfter = -1;
                 paymentComponent = "Droppable";
-                paymentMethod = "TryCountUnclaimedToolsForShop";
+                paymentMethod = "TryCountShopProductsForShop";
                 paymentPhase = "post-Pay-product-reconciliation";
-                bool stockReconciled = TryCountUnclaimedToolsForShop(shop, out createdToolCount, out associatedDroppablesAfter, out observation.CallbackError);
-                bool authenticTool = false;
+                bool stockReconciled = TryCountShopProductsForShop(shop, out createdProductCount, out associatedDroppablesAfter, out observation.CallbackError);
+                bool authenticProduct = false;
                 if (observation.CallbackCount == 1)
                 {
-                    paymentComponent = "DroppableTool";
-                    paymentMethod = "IsAuthenticShopTool";
-                    authenticTool = IsAuthenticShopTool(shop, observation.Item, out observation.CallbackError);
-                    Smoke("SMOKE-024", authenticTool ? "PASS" : "FAIL", authenticTool
-                        ? "OnItemBought item is the native shop's active, unpicked DroppableTool; InstanceId=" + GetItemInstanceId(observation.Item) + "; Type=" + observation.Item.GetType().FullName + "."
+                    paymentComponent = "Droppable";
+                    paymentMethod = "IsAuthenticShopProduct";
+                    authenticProduct = IsAuthenticShopProduct(shop, observation.Item, out observation.CallbackError);
+                    Smoke("SMOKE-024", authenticProduct ? "PASS" : "FAIL", authenticProduct
+                        ? "OnItemBought item matches the selected native shop product and is active/unpicked; InstanceId=" + GetItemInstanceId(observation.Item) + "; Type=" + observation.Item.GetType().FullName + "."
                         : "Generated item validation failed: " + observation.CallbackError, _activeTransactionId, true);
                 }
                 else if (observation.CallbackCount > 1)
                     Smoke("SMOKE-024", "FAIL", "More than one OnItemBought item was reported for one transaction; callbackCount=" +
                         observation.CallbackCount + "; item identity is ambiguous.", _activeTransactionId, true);
-                bool exactlyOneNewTool = stockReconciled &&
-                    AutoBankerRules.IsSingleStockItemDelta(outstandingToolsBefore, createdToolCount,
+                bool exactlyOneNewProduct = stockReconciled &&
+                    AutoBankerRules.IsSingleStockItemDelta(outstandingToolsBefore, createdProductCount,
                         associatedDroppablesBefore, associatedDroppablesAfter);
-                Smoke("SMOKE-026", exactlyOneNewTool && authenticTool &&
+                Smoke("SMOKE-026", exactlyOneNewProduct && authenticProduct &&
                     bankDebitedExactly && walletRestored ? "PASS" : "FAIL",
-                    "reconcile: callbacks=" + observation.CallbackCount + "; toolsBefore=" + outstandingToolsBefore +
-                    "; toolsAfter=" + (stockReconciled ? createdToolCount.ToString() : "UNKNOWN") +
+                    "reconcile: callbacks=" + observation.CallbackCount + "; productsBefore=" + outstandingToolsBefore +
+                    "; productsAfter=" + (stockReconciled ? createdProductCount.ToString() : "UNKNOWN") +
                     "; associatedBefore=" + associatedDroppablesBefore + "; associatedAfter=" +
-                    (stockReconciled ? associatedDroppablesAfter.ToString() : "UNKNOWN") + "; exactlyOneNewTool=" + exactlyOneNewTool +
+                    (stockReconciled ? associatedDroppablesAfter.ToString() : "UNKNOWN") + "; exactlyOneNewProduct=" + exactlyOneNewProduct +
                     "; bankExact=" + bankDebitedExactly +
                     "; walletRestored=" + walletRestored + ".", _activeTransactionId, true);
-                if (AutoBankerRules.IsConfirmedSingleToolPurchase(observation.CallbackCount, authenticTool,
-                    outstandingToolsBefore, createdToolCount, associatedDroppablesBefore, associatedDroppablesAfter,
+                if (AutoBankerRules.IsConfirmedSingleShopPurchase(observation.CallbackCount, authenticProduct,
+                    outstandingToolsBefore, createdProductCount, associatedDroppablesBefore, associatedDroppablesAfter,
                     GetItemInstanceId(observation.Item), bankDebitedExactly, walletRestored))
                 {
                     SetSummary("Bank", GameAccess.Read<int>(banker, "_stashedCoins"));
@@ -1114,7 +1214,7 @@ namespace BetterKingdom.Collectors
                         "; Total=" + wallet.TotalCurrency + "; Capacity=" + wallet.TotalCapacity);
                     CommitConfirmedPurchase(price, day, pendingLedger, GameAccess.Read<int>(banker, "_stashedCoins"), wallet.Coins,
                         wallet.Gems, wallet.TotalCurrency, shopType, selectedShopInstanceId, transactionTime,
-                        outstandingToolsBefore, createdToolCount, associatedDroppablesBefore,
+                        outstandingToolsBefore, createdProductCount, associatedDroppablesBefore,
                         associatedDroppablesAfter, eligiblePeasants, reserve, onePurchaseTestMode);
                     return;
                 }
@@ -1124,10 +1224,10 @@ namespace BetterKingdom.Collectors
                     : observation.CallbackCount > 1
                         ? "native OnItemBought fired more than once for one Pay call"
                         : observation.CallbackError ?? (!stockReconciled
-                            ? "native unclaimed stock could not be reconciled after Pay"
-                            : !exactlyOneNewTool
-                                ? "native Pay did not add exactly one unclaimed DroppableTool and one associated Droppable to the selected shop"
-                                : "OnItemBought did not return one valid DroppableTool");
+                            ? "native shop stock could not be reconciled after Pay"
+                            : !exactlyOneNewProduct
+                                ? "native Pay did not add exactly one unclaimed product and one associated Droppable to the selected shop"
+                                : "OnItemBought did not return one valid native shop product");
                 if (!walletRestored) reason += "; Player Wallet could not be restored to its exact snapshot";
                 if (!bankDebitedExactly) reason += "; live Banker balance diverged from the reserved debit";
                 SmokeError("ambiguous native Pay result: " + reason, null, _activeTransactionId);
@@ -1201,30 +1301,32 @@ namespace BetterKingdom.Collectors
         }
 
         [HideFromIl2Cpp]
-        private static bool IsAuthenticShopTool(PayableShop shop, Droppable item, out string reason)
+        private static bool IsAuthenticShopProduct(PayableShop shop, Droppable item, out string reason)
         {
             reason = null;
             if (shop == null || item == null || item.gameObject == null)
-            { reason = "OnItemBought returned a null shop item"; return false; }
-            DroppableTool tool = item.TryCast<DroppableTool>();
-            DroppableTool prefab = shop.itemPrefab == null ? null : shop.itemPrefab.TryCast<DroppableTool>();
-            if (tool == null || prefab == null)
-            { reason = "OnItemBought item or native shop prefab is not a DroppableTool"; return false; }
+            { reason = "OnItemBought returned a null shop product"; return false; }
+            Droppable prefab = shop.itemPrefab;
+            if (prefab == null)
+            { reason = "selected native shop has no product prefab"; return false; }
             try
             {
-                if (tool.GetType() != prefab.GetType())
-                { reason = "OnItemBought tool type does not match the selected native shop prefab"; return false; }
+                bool bakery = shop.GetComponent<Baker>() != null;
+                bool itemIsTool = item.TryCast<DroppableTool>() != null;
+                bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
+                if (item.GetType() != prefab.GetType() || itemIsTool != prefabIsTool || (bakery && itemIsTool))
+                { reason = "OnItemBought product type does not match the selected native shop prefab"; return false; }
                 if (item.parentShopRef != shop)
-                { reason = "OnItemBought tool is not linked to the selected native shop"; return false; }
+                { reason = "OnItemBought product is not linked to the selected native shop"; return false; }
                 if (item.pickedUp || !item.gameObject.activeInHierarchy)
-                { reason = "OnItemBought tool is not active and awaiting Peasant pickup"; return false; }
+                { reason = "OnItemBought product is not active and awaiting native pickup"; return false; }
                 if (item.GetInstanceID() == 0)
-                { reason = "OnItemBought tool has an invalid zero Unity instance ID"; return false; }
+                { reason = "OnItemBought product has an invalid zero Unity instance ID"; return false; }
                 return true;
             }
             catch (Exception ex)
             {
-                reason = "INVALID_NATIVE_REFERENCE: component=DroppableTool; method=IsAuthenticShopTool; phase=product-validation; " +
+                reason = "INVALID_NATIVE_REFERENCE: component=Droppable; method=IsAuthenticShopProduct; phase=product-validation; " +
                     ex.GetType().FullName + ": " + ex.Message + Environment.NewLine + ex.StackTrace;
                 return false;
             }
@@ -1261,9 +1363,11 @@ namespace BetterKingdom.Collectors
                     if (ownerObject == null) continue;
 
                     string ownerTag = ownerObject.tag;
-                    if (ownerTag != "ShopScythe" && ownerTag != "ShopHammer" && ownerTag != "ShopBow") continue;
+                    bool bakery = owner.GetComponent<Baker>() != null;
+                    if (ownerTag != "ShopScythe" && ownerTag != "ShopHammer" && ownerTag != "ShopBow" && !bakery) continue;
                     int ownerId = owner.GetInstanceID();
                     planningStock.TryGetValue(ownerId, out PlanningShopStock stock);
+                    stock.IsBakery |= bakery;
                     int itemId = item.GetInstanceID();
                     bool isTool = item.TryCast<DroppableTool>() != null;
                     if (itemId == 0)
@@ -1276,6 +1380,19 @@ namespace BetterKingdom.Collectors
                     }
                     if (!seenInstanceIds.Add(itemId)) continue;
                     stock.AssociatedDroppables++;
+                    if (bakery)
+                    {
+                        Droppable breadPrefab = owner.itemPrefab;
+                        if (breadPrefab == null || item.GetType() != breadPrefab.GetType() || isTool)
+                        {
+                            stock.AmbiguousItemIdentity = true;
+                            planningStock[ownerId] = stock;
+                            continue;
+                        }
+                        stock.BakeryBreads++;
+                        planningStock[ownerId] = stock;
+                        continue;
+                    }
                     if (!isTool)
                     {
                         planningStock[ownerId] = stock;
@@ -1335,14 +1452,14 @@ namespace BetterKingdom.Collectors
                     reason = "selected native shop has an active Droppable with zero Unity instance ID";
                     return false;
                 }
-                count = stock.UnclaimedTools;
+                count = stock.IsBakery ? stock.BakeryBreads : stock.UnclaimedTools;
                 associatedDroppables = stock.AssociatedDroppables;
             }
             return true;
         }
 
         [HideFromIl2Cpp]
-        private bool TryCountUnclaimedToolsForShop(PayableShop shop, out int count, out int associatedDroppables, out string reason)
+        private bool TryCountShopProductsForShop(PayableShop shop, out int count, out int associatedDroppables, out string reason)
         {
             count = 0;
             associatedDroppables = 0;
@@ -1369,7 +1486,13 @@ namespace BetterKingdom.Collectors
                     { reason = "PENDING_TOOLS_UNKNOWN: selected native shop has an active Droppable with zero Unity instance ID"; return false; }
                     if (!seenInstanceIds.Add(itemId)) continue;
                     associatedDroppables++;
-                    if (item.TryCast<DroppableTool>() != null) count++;
+                    Droppable prefab = shop.itemPrefab;
+                    if (prefab == null)
+                    { reason = "selected native shop has no product prefab"; return false; }
+                    bool bakery = shop.GetComponent<Baker>() != null;
+                    bool itemIsTool = item.TryCast<DroppableTool>() != null;
+                    bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
+                    if (item.GetType() == prefab.GetType() && itemIsTool == prefabIsTool && (!bakery || !itemIsTool)) count++;
                 }
                 return true;
             }
@@ -1377,7 +1500,7 @@ namespace BetterKingdom.Collectors
             {
                 count = 0;
                 associatedDroppables = 0;
-                reason = "PENDING_TOOLS_UNKNOWN: component=Droppable; method=FindObjectsByType/TryCountUnclaimedToolsForShop; phase=tool-stock; " +
+                reason = "PENDING_PRODUCTS_UNKNOWN: component=Droppable; method=FindObjectsByType/TryCountShopProductsForShop; phase=product-stock; " +
                     ex.GetType().FullName + ": " + ex.Message + Environment.NewLine + ex.StackTrace;
                 return false;
             }
@@ -1434,13 +1557,14 @@ namespace BetterKingdom.Collectors
                     associatedDroppablesAfter, "UNCOMMITTED");
                 Smoke("SMOKE-027", "FAIL", "Native tool and Bank debit are confirmed, but completed spend and one-shot latch could not be persisted: " +
                     saveError + "; pending reservation retained to prevent retry.", _activeTransactionId, true);
-                Smoke("SMOKE-028", "PASS", "Native payment and exactly one authentic DroppableTool were confirmed; ledger commit failed, so the persisted pending reservation still locks retries.",
+                Smoke("SMOKE-028", "PASS", "Native payment and exactly one authentic native shop product were confirmed; ledger commit failed, so the persisted pending reservation still locks retries.",
                     _activeTransactionId, true);
                 Block("PERSISTENCE_NOT_READY", "one tool and the Bank debit were confirmed, but the completed ledger could not be saved; pending reservation retained: " + saveError);
                 return;
             }
             _ledger = completed;
             _lastPurchaseBlock = null;
+            _hudBlockingStatus = null;
             int spendableAfter = AutoBankerRules.GetSpendableBankCoins(actualBank, reserve);
             _batchSpendableCoins = spendableAfter;
             SetSummary("Bank", actualBank);
@@ -1453,7 +1577,7 @@ namespace BetterKingdom.Collectors
             SetSummary("LastTransaction", _activeTransactionId + " (CONFIRMED; " + pendingLedger.PendingShopType + ")");
             Smoke("SMOKE-027", "PASS", "Completed per-island transaction ledger persisted; island=" + island +
                 "; islandDay=" + day + "; DailySpent=" + islandLedger.DailySpent + "; OnePurchaseTestCompleted=" + completed.TestPurchaseCompleted + ".", _activeTransactionId, true);
-            Smoke("SMOKE-028", "PASS", "PURCHASE_CONFIRMED: native payment, exactly one authentic DroppableTool, exact Banker debit, restored Wallet, and ledger commit verified; Bank=" + actualBank +
+            Smoke("SMOKE-028", "PASS", "PURCHASE_CONFIRMED: native payment, exactly one authentic native shop product, exact Banker debit, restored Wallet, and ledger commit verified; Bank=" + actualBank +
                 "; WalletCoins=" + actualWalletCoins + "; price=" + price + ".", _activeTransactionId, true);
             LogBatchPurchase(pendingLedger, shopType, price, actualBank, actualWalletCoins,
                 outstandingToolsBefore, outstandingToolsAfter, associatedDroppablesBefore,
@@ -1741,27 +1865,6 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { SmokeError("component=Peasant; method=FindObjectsByType/TryCountAvailablePeasants; phase=population-count; count remains UNKNOWN", ex, null); count = 0; return false; }
         }
 
-        private static bool TryCountActiveArchers(out int count)
-        {
-            count = 0;
-            try
-            {
-                var objects = UnityObjectScanCache.FindObjects<Archer>(PerformanceSubsystem.AutoBanker);
-                if (objects == null) return false;
-                var seen = new System.Collections.Generic.HashSet<int>();
-                for (int i = 0; i < objects.Length; i++)
-                {
-                    Archer archer = objects[i] == null ? null : objects[i].TryCast<Archer>();
-                    if (archer == null || archer.gameObject == null || !archer.isActiveAndEnabled ||
-                        !archer.gameObject.activeInHierarchy) continue;
-                    seen.Add(archer.GetInstanceID());
-                }
-                count = seen.Count;
-                return true;
-            }
-            catch (Exception ex) { SmokeError("component=Archer; method=FindObjectsByType/TryCountActiveArchers; phase=population-count; count remains UNKNOWN", ex, null); count = 0; return false; }
-        }
-
         private static bool TryCountUsableFarmPlots(Kingdom kingdom, out int plots)
         {
             plots = 0;
@@ -1816,7 +1919,8 @@ namespace BetterKingdom.Collectors
         [HideFromIl2Cpp]
         private void BeginBatch(int kingdomId, int sceneHandle, int island, int day,
             int peasants, int outstandingScythes, int outstandingHammers, int outstandingBows,
-            int farmersDeficit, int workersDeficit, int archersDeficit, int bank,
+            int farmersDeficit, int workersDeficit, int archersDeficit, int bakeryDeficit,
+            int totalDemand, int bank,
             int spendableBankCoins, AutoBankerPurchaseKind firstKind, int plannedPurchases)
         {
             if (_batchActive) return;
@@ -1826,14 +1930,14 @@ namespace BetterKingdom.Collectors
             _batchIsland = island;
             _batchConfirmedPurchases = 0;
             _batchSpentCoins = 0;
-            _batchRemainingDeficit = archersDeficit;
+            _batchRemainingDeficit = totalDemand;
             _batchSpendableCoins = spendableBankCoins;
             _batchStopReason = null;
             SmokeInfo("AUTOBANKER BATCH START Island=" + island + "; Day=" + day +
                 "; Peasants=" + peasants + "; OutstandingScythes=" + outstandingScythes +
                 "; OutstandingHammers=" + outstandingHammers + "; OutstandingBows=" + outstandingBows +
                 "; FarmersDeficit=" + farmersDeficit + "; WorkersDeficit=" + workersDeficit +
-                "; ArchersDeficit=" + archersDeficit + "; AvailableBank=" + bank +
+                "; ArchersDeficit=" + archersDeficit + "; BakeryVacancies=" + bakeryDeficit + "; AvailableBank=" + bank +
                 "; SpendableAfterReserve=" + spendableBankCoins + "; FirstCandidate=" + firstKind +
                 "; CurrentlyAffordableAtFirstShop=" + plannedPurchases +
                 "; Scheduling=serial round-robin; SceneHandle=" + sceneHandle + ".", always: true);
@@ -1845,11 +1949,11 @@ namespace BetterKingdom.Collectors
             int associatedBefore, int associatedAfter, string ledgerSpent)
         {
             SmokeInfo("AUTOBANKER BATCH PURCHASE TransactionId=" + pendingLedger.PendingToken +
-                "; Tool=" + shopType + "; Shop=" + GetNativeShopTag(shopType) +
+                "; Product=" + shopType + "; Shop=" + GetNativeShopTag(shopType) +
                 "; Price=" + price + "; BankBefore=" + pendingLedger.PendingStartingBalance +
                 "; BankAfter=" + bankAfter + "; WalletBefore=" + pendingLedger.PendingStartingPlayerCoins +
-                "; WalletAfter=" + walletAfter + "; CallbackConfirmed=true; ToolConfirmed=true" +
-                "; ToolsBefore=" + toolsBefore + "; ToolsAfter=" + toolsAfter +
+                "; WalletAfter=" + walletAfter + "; CallbackConfirmed=true; ProductConfirmed=true" +
+                "; ProductsBefore=" + toolsBefore + "; ProductsAfter=" + toolsAfter +
                 "; AssociatedBefore=" + associatedBefore + "; AssociatedAfter=" + associatedAfter +
                 "; LedgerSpent=" + ledgerSpent + ".", always: true);
         }
@@ -1904,6 +2008,7 @@ namespace BetterKingdom.Collectors
         {
             if (_batchActive && string.IsNullOrEmpty(_batchStopReason))
                 _batchStopReason = GetBatchStopReason(reasonCode);
+            _hudBlockingStatus = ShouldShowHudBlock(reasonCode) ? reasonCode : null;
             string block = reasonCode + ": " + reason;
             SetSummary("BlockingReason", block);
             SetSummary("CanPurchase", "NO");
@@ -1911,6 +2016,21 @@ namespace BetterKingdom.Collectors
             _lastPurchaseBlock = block;
             if (Plugin.SmokeLog != null) Plugin.SmokeLog.Blocked(reasonCode, reason, _activeTransactionId);
             LogWarning("purchase blocked [" + reasonCode + "]: " + reason);
+        }
+
+        private static bool ShouldShowHudBlock(string code)
+        {
+            switch (code)
+            {
+                case "OUTSIDE_WORKING_HOURS":
+                case "WORLD_NOT_READY":
+                case "GAME_TIME_UNAVAILABLE":
+                case "GAME_DAY_UNAVAILABLE":
+                case "CONFIG_DISABLED":
+                    return false;
+                default:
+                    return true;
+            }
         }
 
         private static void LogInfo(string message)

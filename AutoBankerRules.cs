@@ -7,7 +7,8 @@ namespace BetterKingdom.Collectors
         None,
         Farmer,
         Worker,
-        Archer
+        Archer,
+        Bakery
     }
 
     internal struct AutoBankerPurchasePlan
@@ -31,17 +32,34 @@ namespace BetterKingdom.Collectors
         internal static AutoBankerPurchasePlan SelectNextRoundRobin(
             AutoBankerPurchaseKind start, int farmerDeficit, int workerDeficit, int unreservedPeasants,
             int unavailableShopMask = 0)
+        { return SelectNextRoundRobin(start, farmerDeficit, workerDeficit, unreservedPeasants,
+            unreservedPeasants, 0, unavailableShopMask); }
+
+        internal static AutoBankerPurchasePlan SelectNextRoundRobin(
+            AutoBankerPurchaseKind start, int farmerDeficit, int workerDeficit, int archerDeficit,
+            int unreservedPeasants, int bakeryDeficit, int unavailableShopMask = 0)
         {
-            if (unreservedPeasants <= 0) return default(AutoBankerPurchasePlan);
             AutoBankerPurchaseKind kind = start == AutoBankerPurchaseKind.None ? AutoBankerPurchaseKind.Farmer : start;
-            for (int i = 0; i < 3; i++, kind = NextProfession(kind))
+            for (int i = 0; i < 4; i++, kind = NextProfession(kind))
             {
                 if (IsShopUnavailable(unavailableShopMask, kind)) continue;
                 int deficit = kind == AutoBankerPurchaseKind.Farmer ? farmerDeficit :
-                    kind == AutoBankerPurchaseKind.Worker ? workerDeficit : unreservedPeasants;
+                    kind == AutoBankerPurchaseKind.Worker ? workerDeficit :
+                    kind == AutoBankerPurchaseKind.Archer ? archerDeficit : bakeryDeficit;
+                if (kind != AutoBankerPurchaseKind.Bakery && unreservedPeasants <= 0) continue;
                 if (deficit > 0) return new AutoBankerPurchasePlan(kind, deficit);
             }
             return default(AutoBankerPurchasePlan);
+        }
+
+        internal static int GetArcherPurchaseDeficit(int independentCap, int freeArchers,
+            int availableKnightSlots, int outstandingBows)
+        {
+            long independentNeed = Math.Max(0, independentCap) - Math.Max(0, freeArchers);
+            long escortNeed = Math.Max(0, availableKnightSlots);
+            long availableNeed = independentNeed + escortNeed - Math.Max(0, outstandingBows);
+            if (availableNeed <= 0) return 0;
+            return availableNeed > int.MaxValue ? int.MaxValue : (int)availableNeed;
         }
 
         internal static AutoBankerPurchaseKind NextProfession(AutoBankerPurchaseKind kind)
@@ -50,6 +68,7 @@ namespace BetterKingdom.Collectors
             {
                 case AutoBankerPurchaseKind.Farmer: return AutoBankerPurchaseKind.Worker;
                 case AutoBankerPurchaseKind.Worker: return AutoBankerPurchaseKind.Archer;
+                case AutoBankerPurchaseKind.Archer: return AutoBankerPurchaseKind.Bakery;
                 default: return AutoBankerPurchaseKind.Farmer;
             }
         }
@@ -64,6 +83,13 @@ namespace BetterKingdom.Collectors
         internal static int TotalDeficit(int first, int second, int third)
         {
             long total = (long)Math.Max(0, first) + Math.Max(0, second) + Math.Max(0, third);
+            return total > int.MaxValue ? int.MaxValue : (int)total;
+        }
+
+        internal static int TotalDeficit(int first, int second, int third, int fourth)
+        {
+            long total = (long)Math.Max(0, first) + Math.Max(0, second) +
+                Math.Max(0, third) + Math.Max(0, fourth);
             return total > int.MaxValue ? int.MaxValue : (int)total;
         }
 
@@ -87,6 +113,17 @@ namespace BetterKingdom.Collectors
             limit = Math.Min(limit, freeShopSlots);
             limit = Math.Min(limit, bankAffordable);
             return limit <= 0 ? 0 : limit > int.MaxValue ? int.MaxValue : (int)limit;
+        }
+
+        internal static int GetMaximumBatchBakeryPurchaseCount(int deficit, int maxItems,
+            int activeItems, int bankCoins, int reserve, int price)
+        {
+            if (deficit <= 0 || price <= 0 || bankCoins < 0 || reserve < 0) return 0;
+            int freeSlots = GetAvailableShopSlots(maxItems, activeItems);
+            if (freeSlots <= 0 || bankCoins < reserve) return 0;
+            long affordable = ((long)bankCoins - reserve) / price;
+            long count = Math.Min((long)deficit, Math.Min((long)freeSlots, affordable));
+            return count <= 0 ? 0 : count > int.MaxValue ? int.MaxValue : (int)count;
         }
 
         internal static bool IsSingleStockItemDelta(int toolsBefore, int toolsAfter,
@@ -155,6 +192,15 @@ namespace BetterKingdom.Collectors
             return callbackCount == 1 && isAuthenticTool && itemInstanceId != 0 &&
                 IsSingleStockItemDelta(unclaimedToolsBefore, unclaimedToolsAfter,
                     associatedDroppablesBefore, associatedDroppablesAfter) &&
+                bankDebitedExactly && walletRestoredExactly;
+        }
+
+        internal static bool IsConfirmedSingleShopPurchase(int callbackCount, bool isAuthenticProduct,
+            int stockBefore, int stockAfter, int associatedDroppablesBefore, int associatedDroppablesAfter,
+            int itemInstanceId, bool bankDebitedExactly, bool walletRestoredExactly)
+        {
+            return callbackCount == 1 && isAuthenticProduct && itemInstanceId != 0 &&
+                IsSingleStockItemDelta(stockBefore, stockAfter, associatedDroppablesBefore, associatedDroppablesAfter) &&
                 bankDebitedExactly && walletRestoredExactly;
         }
 

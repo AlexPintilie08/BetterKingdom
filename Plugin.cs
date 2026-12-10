@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.0.0")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.1.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -23,6 +23,10 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<int> BankReserve;
         internal static ConfigEntry<bool> EnableExtendedPlayerBag, EnableAutoDeposit;
         internal static ConfigEntry<int> PlayerBagCapacityValue;
+        internal static ConfigEntry<bool> TravelWalletMode;
+        internal static ConfigEntry<KeyboardShortcut> WalletModeToggle;
+        internal static ConfigEntry<float> CoinBagScaleValue;
+        internal static ConfigEntry<int> IndependentArcherCap;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
         internal static ConfigEntry<bool> DiagnosticRunSmartArchers;
         internal static ConfigEntry<bool> DiagnosticRunSmartWorkersGeo, DiagnosticRunSmartWorkersDispatch;
@@ -52,6 +56,7 @@ namespace BetterKingdom.Collectors
         internal static bool AutoBankerRuntimeTypeReady { get; private set; }
         internal static bool PlayerBagCapacityRuntimeTypeReady { get; private set; }
         internal static bool BetterKingdomRuntimeTypeReady { get; private set; }
+        private static Plugin _instance;
         private GameObject _runtimeRoot;
 
         internal static bool DiagnosticsRunSmartArchers { get { return DiagnosticEnabled(DiagnosticRunSmartArchers); } }
@@ -73,6 +78,7 @@ namespace BetterKingdom.Collectors
 
         public override void Load()
         {
+            _instance = this;
             LogSource = Log;
             try
             {
@@ -80,8 +86,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.0.0-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.0.0-alpha.1.", true);
+                SmokeLog.StartSession("2.1.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.1.0-alpha.1 (metadata 2.1.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -100,9 +106,13 @@ namespace BetterKingdom.Collectors
             WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder population target for automatic Hammer purchases.");
             AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 0.5f, "Routine AutoBuy check interval in seconds with a minimum of 0.1. A fully confirmed purchase schedules the next evaluation after 0.05 seconds.");
             DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets, reserve, bank availability, and spend diagnostics to the BepInEx log.");
-            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; AutoDeposit enforces the separate 200-coin player limit, with coin visuals retaining their fixed 500-coin calibration.");
-            EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above 200 into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
-            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the economic player-coin limit is separately fixed at 200, while coin visuals keep their 500-coin calibration.");
+            EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; coin visuals use their separate fixed scale.");
+            EnableAutoDeposit = Config.Bind("Economy", "EnableAutoDeposit", true, "Transfer only player coins above the active 200/1000-coin limit into the uniquely resolved native Banker; gems are untouched and unavailable banks leave coins in the wallet.");
+            PlayerBagCapacityValue = Config.Bind("Economy", "PlayerBagCapacity", 10000, "Technical Wallet.TotalCapacity ceiling; the economic player-coin limit and coin visual scale are configured separately.");
+            TravelWalletMode = Config.Bind("Economy", "TravelMode", false, "Persist the AutoDeposit threshold mode: false=Normal (200 coins), true=Travel (1000 coins).");
+            WalletModeToggle = Config.Bind("Economy", "WalletModeToggle", new KeyboardShortcut(KeyCode.F6), "Toggle Normal/Travel wallet threshold. No automatic boat or island-state detection is used.");
+            CoinBagScaleValue = Config.Bind("Economy", "CoinBagScale", 0.14f, "Fixed uniform runtime scale for the native Coins bag prefab and its child colliders. Gems are isolated and never scaled.");
+            IndependentArcherCap = Config.Bind("AutoBanker", "IndependentArcherCap", 100, "Target for independent Archers only; Knight-attached Archers are tracked separately and available native escort slots add to bow demand.");
             EnablePerformanceDiagnostics = Config.Bind("Diagnostics", "EnablePerformanceDiagnostics", false,
                 "Opt-in profiler: collect frame percentiles/spikes, subsystem CPU distributions, scan sizes, and main-thread allocations; writes aggregated summaries every 15 seconds.");
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
@@ -356,6 +366,10 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Player wallet capacity restoration failed: " + ex.GetType().Name); }
             try { AutoDeposit.Reset(); }
             catch (Exception ex) { Log.LogWarning("AutoDeposit transient state cleanup failed: " + ex.GetType().Name); }
+            try { NpcBanking.Reset(); }
+            catch (Exception ex) { Log.LogWarning("NPC banking transient state cleanup failed: " + ex.GetType().Name); }
+            try { BakeryPricePolicy.Reset(); }
+            catch (Exception ex) { Log.LogWarning("Bakery price policy cleanup failed: " + ex.GetType().Name); }
             try { CoinBagVisualScale.Restore(); }
             catch (Exception ex) { Log.LogWarning("Coin bag visual scale restoration failed: " + ex.GetType().Name); }
             try { GreedWaveDiagnostics.Reset(); }
@@ -383,7 +397,14 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Wall history cleanup failed: " + ex.GetType().Name); }
             try { if (_runtimeRoot != null) UnityEngine.Object.Destroy(_runtimeRoot); }
             catch (Exception ex) { Log.LogWarning("Better Kingdom runtime cleanup failed: " + ex.GetType().Name); }
+            if (_instance == this) _instance = null;
             return true;
+        }
+
+        internal static void SaveConfiguration()
+        {
+            try { if (_instance != null && _instance.Config != null) _instance.Config.Save(); }
+            catch (Exception ex) { LogSource?.LogWarning("Better Kingdom could not persist a runtime configuration change: " + ex.GetType().Name + ": " + ex.Message); }
         }
     }
 }

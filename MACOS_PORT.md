@@ -1,6 +1,18 @@
 # macOS Apple Silicon port status
 
-Status as of 2026-12-09. This is an experimental port of the v1.9.63 baseline, commit `cfe46bccad5305a50d39178205fb0b82dca482c2`, on branch `macos-port`.
+## 2.1.0-alpha.1 update — 2026-12-10
+
+- BepInEx metadata is `2.1.0`; package/informational version is `2.1.0-alpha.1`.
+- Added dynamic free-Archer/ Knight-escort demand, persistent F6 wallet threshold mode, fixed runtime Coins bag scale `0.14`, one-coin native Bakery transactions and once-per-second NPC Banking for unambiguous Farmer/Worker/free-Archer wallets.
+- Updated the HUD with active wallet threshold, Bakery stock/capacity and important AutoBuy blocking codes. Gems and original Unity asset files remain untouched; technical wallet capacity remains 10000.
+- Local Release compilation against Kingdom Two Crowns 2.5.2 / build `27257709`, Unity `6000.3.8f1`, Mono / Apple Silicon succeeded with zero warnings and zero errors.
+- No game was launched. No tests, smoke session, harness, gameplay, or save modification was performed. Runtime integration, transaction behavior, Bakery price display, coin collision scale and HUD layout await manual validation.
+- Safe exterior Builder risk estimation, a health/damage-aware Archer threat coordinator with in-flight projectile reservations, and Max Upgrade's resumable pre-paid queue remain unimplemented; see [ARCHITECTURE.md](ARCHITECTURE.md#explicit-scope-limits).
+- A persistent pre-install backup of the Better Kingdom plugin directory and config was created while the game was closed at `~/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.1.0-alpha.1-before-install-20261210`; it includes `restore.sh` and a SHA-256 manifest. Saves and game assets were not included or modified.
+- The active `BepInEx/plugins/BetterKingdom/BetterKingdom.dll` and `.deps.json` were replaced from the successful Release output and verified byte-for-byte by SHA-256. A recursive plugin-directory search found exactly one active `BetterKingdom.dll`.
+- Steam launch options, Doorstop files, BepInEx loader files and macOS security settings were left unchanged. The game remains closed.
+
+Status as of 2026-12-09 for baseline details. This is an experimental port of the v1.9.63 baseline, commit `cfe46bccad5305a50d39178205fb0b82dca482c2`, on branch `macos-port`.
 
 ## Detected local target
 

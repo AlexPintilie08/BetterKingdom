@@ -5,6 +5,10 @@ namespace BetterKingdom.Collectors
     internal static class AutoDepositRules
     {
         internal const int DefaultWalletCoinLimit = 200;
+        internal const int TravelWalletCoinLimit = 1000;
+
+        internal static int ResolveWalletCoinLimit(bool travelMode)
+        { return travelMode ? TravelWalletCoinLimit : DefaultWalletCoinLimit; }
 
         internal static bool TryPlan(int walletCoins, int walletNonCoinTotal, int walletTotal, int bankCoins,
             bool bankAvailable, bool enabled, bool suspended, int coinLimit,

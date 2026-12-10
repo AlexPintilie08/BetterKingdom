@@ -4,10 +4,10 @@
     <TargetFramework Condition="'$(BetterKingdomPlatform)' == 'macOS'">netstandard2.1</TargetFramework>
     <AssemblyName>BetterKingdom</AssemblyName>
     <RootNamespace>BetterKingdom.Collectors</RootNamespace>
-    <Version>2.0.0-alpha.1</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
-    <InformationalVersion>2.0.0-alpha.1</InformationalVersion>
+    <Version>2.1.0-alpha.1</Version>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
+    <FileVersion>2.1.0.0</FileVersion>
+    <InformationalVersion>2.1.0-alpha.1</InformationalVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
@@ -33,6 +33,9 @@
     <Compile Include="AutoBankerPersistenceLifecycle.cs" />
     <Compile Include="AutoBanker.cs" />
     <Compile Include="AutoBankerRules.cs" />
+    <Compile Include="ArcherPopulationResolver.cs" />
+    <Compile Include="NpcBanking.cs" />
+    <Compile Include="BakeryIntegration.cs" />
     <Compile Include="AutoBankerSmokeLog.cs" />
     <Compile Include="LegacyModSettings.cs" />
     <Compile Include="DayClockRules.cs" />
