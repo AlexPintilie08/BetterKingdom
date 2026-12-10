@@ -24,6 +24,7 @@ namespace BetterKingdom.Collectors
             "WorldReady", "GameTime", "PersistenceReady", "SinglePlayer", "WorldAuthority", "Bank", "BankSource",
             "BankReserve", "DailySpendDiagnostics", "SpendableCoins", "PlayerWallet", "Peasants", "Farmers",
             "Builders", "Archers", "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase",
+            "PopulationTarget", "BakeryRecruitment", "RecruitmentStatus", "RecruitmentGate",
             "BlockingReason", "LastTransaction"
         };
 
@@ -76,6 +77,10 @@ namespace BetterKingdom.Collectors
             _summary["NextPurchase"] = "UNKNOWN";
             _summary["ShopFound"] = "UNKNOWN";
             _summary["CanPurchase"] = "UNKNOWN";
+            _summary["PopulationTarget"] = "UNKNOWN";
+            _summary["BakeryRecruitment"] = "UNKNOWN";
+            _summary["RecruitmentStatus"] = "UNKNOWN";
+            _summary["RecruitmentGate"] = "UNKNOWN";
             _summary["BlockingReason"] = "NONE";
             _summary["LastTransaction"] = "NONE";
         }

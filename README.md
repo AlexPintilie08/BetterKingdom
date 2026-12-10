@@ -10,9 +10,9 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 
 | System | Current status |
 |---|---|
-| VillageHUD | Pixel-art renderer shows coins against the active 200/1000 threshold, bank balance, villagers and tools, Farmers / plots, Builders / 100, independent and Knight-attached Archers, Bakery stock/capacity when present, and concise AutoBuy blockers. Layout still needs in-game review. |
+| VillageHUD | Pixel-art renderer shows coins against the active 200/1000 threshold, bank balance, population/current target, available Peasants, population deficit, Bakery stock, recruitment state and tools, Farmers / plots, Builders / 100, independent and Knight-attached Archers, and concise AutoBuy blockers. Layout still needs in-game review. |
 | DayClock | Guarded integrated clock renderer is included and config-gated. It waits for a playable kingdom and suppresses itself when the inspected original DayClock plugin is present. |
-| AutoBanker | Round-robin AutoBuy uses native Scythe, Hammer, Bow and Bakery shops. Farmers follow usable plots, Builders target 100, and independent Archers target a configurable 100 plus currently free native Knight escort slots. Existing Knight Archers are counted separately and unclaimed bows are included. Bakery stock is filled to each shop's native capacity for one coin per bread; bread does not reserve a Peasant. Full, busy, unavailable, malformed or unaffordable shops are skipped. Transactions remain native, serial, ledger-backed and preserve 200 bank coins. AutoBuy defaults to disabled. |
+| AutoBanker | Round-robin AutoBuy uses native Scythe, Hammer, Bow and Bakery shops. Smart recruitment targets usable farm plots, 100 Builders, the configured independent Archer cap, native Knight escort capacity, current Knights and a configurable reserve of 10 idle Peasants. The native `Kingdom.characters` registry supplies the island-local population count. Bakery bread demand is shared across active shops and subtracts existing bread plus Beggars already eating; one bread costs one coin and purchases preserve the 200-coin bank reserve. New automatic Bakery assignments stop at the population target; direct coin recruitment and natural camp spawning remain native. Invalid population, bread, shop or authority state fails closed. Transactions remain native, serial and ledger-backed. AutoBanker purchases default to disabled. |
 | AutoBanker baseline runtime evidence | The 2026-11-28 v1.9.63 BepInEx log contains 102 confirmed purchases and exact bank/wallet reconciliation. It predates this alpha's no-ceiling rules and is historical baseline evidence only; it does not validate the current code. |
 | Compact Archer wall defense | Included and enabled by the current installation. The Harmony integration normalizes independent defensive Archer guard depth at the native assignment source and uses cached solid-wall geometry. Knight escorts, towers and other roles are filtered. Native shooting and projectile collision remain in control. Runtime summaries exist; convergence and combat quality are gameplay-dependent. |
 | Smart Archer target selection | Existing shot-time selector remains opt-in and disabled by default. It does not provide the requested health/damage-aware threat coordinator or projectile-in-flight accounting. |
@@ -32,6 +32,9 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 ## 2.1 configuration additions
 
 - `AutoBanker.IndependentArcherCap = 100`
+- `AutoBanker.SmartRecruitmentEnabled = true`
+- `AutoBanker.ReservePeasants = 10`
+- `AutoBanker.AutoRecruitment = true` enables native Bakery-based automatic Beggar recruitment; direct player recruitment with coins remains native.
 - `Economy.TravelMode = false` selects Normal (200 coins); `true` selects Travel (1000 coins).
 - `Economy.WalletModeToggle = Q`
 - `Economy.QuickWithdrawKey = E`

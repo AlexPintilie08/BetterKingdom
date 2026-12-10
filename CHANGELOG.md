@@ -2,6 +2,16 @@
 
 ## Unreleased — 2026-12-11
 
+### Smart recruitment and population
+
+- Added `SmartRecruitmentEnabled = true` and `ReservePeasants = 10`. Population target is usable farm plots + configured Builder target + independent Archer cap + native Knight escort capacity + current Knights + idle Peasant reserve. The count reads the island's native `Kingdom.characters` registry, counts each resident once, and excludes Beggars.
+- AutoBuy now reserves the configured free Peasant count in addition to one Peasant per unclaimed tool. Farmers, Builders and Archers keep their existing role targets and native shop flow.
+- Bakery demand is shared across active Bakeries: remaining population deficit minus island-wide bread stock and Beggars already eating, capped by aggregate native shop slots. Beggars assigned to a Bakery remain represented by their bread stock and are not subtracted twice. Bread still costs one coin and transactions preserve the 200-coin AutoBuy reserve.
+- `AutoRecruitment` now gates Bakery-based native recruitment. A Harmony guard rechecks the fresh population target immediately before each native `Beggar.ComeToBaker` assignment, counting both Beggars en route and Beggars eating. Already-assigned Beggars finish the native promotion flow; direct coin recruitment is unchanged.
+- Bakeries are selected round-robin. The native Baker call interval and capacity remain unchanged. The natural BeggarCamp spawn routine, `MaxBeggars = 20` and one-second camp cadence are not tied to population demand.
+- VillageHUD shows current/target population, available Peasants, deficit and recruitment state; Bakery stock remains visible in detailed mode and is appended to the compact population row.
+- Limitation: the native Bakery attempts Beggar assignment on its own call interval (20 seconds by default); this feature does not accelerate that native cadence. Beggars already assigned when the target is met are allowed to finish rather than being cancelled or demoted.
+
 ### Changed
 
 - Faster Beggar Camps now default to 20 beggars per camp and a one-second native spawn cadence. The old five-second scan is adjusted dynamically; the native tutorial gate, population scan, `SpawnBeggar` flow and recruitment behavior remain in control. A fresh live population check immediately before native spawn withholds creation at the configured cap.

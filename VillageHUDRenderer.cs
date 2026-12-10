@@ -363,8 +363,14 @@ namespace BetterKingdom.Collectors
 
             try
             {
-                int peasants = CountAvailablePeasants(_peasants);
-                _peasantsLine = "Villagers " + N(peasants);
+                bool populationPlannerActive = Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value &&
+                    Plugin.DiagnosticsRunAutoBanker &&
+                    ((Plugin.AutoBankerEnabled != null && Plugin.AutoBankerEnabled.Value) ||
+                     (Plugin.EnableAutomaticPurchases != null && Plugin.EnableAutomaticPurchases.Value));
+                if (populationPlannerActive)
+                    _peasantsLine = AutoBankerRuntime.PopulationHudLine;
+                else
+                    _peasantsLine = "Villagers " + N(CountAvailablePeasants(_peasants));
             }
             catch (Exception ex)
             { _peasantsLine = "Villagers --"; ReportWarning("VillageHUD Peasant read failed: " + ex.GetType().Name); }
@@ -972,9 +978,12 @@ namespace BetterKingdom.Collectors
                     " · " + _archerKnightLine.Trim();
                 string knightsAndPikesLine = _knightLine + " · " + _pikeLine.Trim();
                 string worldLine = VillageHudTextRules.CompactWorldLine(_cliffSideLine);
+                bool smartPopulation = Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value;
                 nextText = VillageHudTextRules.BuildCompactText(
-                    _peasantsLine + " · " + _toolCompactLine,
-                    _toolCompactLineTwo,
+                    smartPopulation
+                        ? _peasantsLine + (string.IsNullOrEmpty(_bakeryLine) ? "" : " · " + _bakeryLine)
+                        : _peasantsLine + " · " + _toolCompactLine,
+                    smartPopulation ? _toolCompactLine + " · " + _toolCompactLineTwo : _toolCompactLineTwo,
                     workerLine,
                     _farmerLine + " / " + _farmLine.Trim(),
                     archerLine,

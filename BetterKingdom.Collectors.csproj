@@ -33,6 +33,7 @@
     <Compile Include="AutoBankerPersistenceLifecycle.cs" />
     <Compile Include="AutoBanker.cs" />
     <Compile Include="AutoBankerRules.cs" />
+    <Compile Include="SmartRecruitmentPopulation.cs" />
     <Compile Include="ArcherPopulationResolver.cs" />
     <Compile Include="NpcBanking.cs" />
     <Compile Include="BakeryIntegration.cs" />

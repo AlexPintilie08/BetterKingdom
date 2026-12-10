@@ -26,6 +26,7 @@ namespace BetterKingdom.Collectors
         private ArcherPopulationSnapshot _lastArcherSnapshot;
         private bool _lastArcherSnapshotAvailable;
         private bool _lastArcherSnapshotComplete;
+        private string _lastArcherSnapshotReason;
         private float _nextArcherSample;
         private float _nextShopDiscoveryLog;
         private string _ledgerCampaignKey;
@@ -44,10 +45,14 @@ namespace BetterKingdom.Collectors
         private int _batchSpendableCoins;
         private string _batchStopReason;
         private static string _hudBlockingStatus;
+        private static string _populationHudLine = "Population --/-- · Free -- · Gap -- · UNKNOWN";
         private static AutoBankerRuntime _activeRuntime;
         private bool _nativePurchaseTransactionActive;
+        private int _lastBakeryShopInstanceId;
+        private bool _hasBakeryShopCursor;
 
         internal static string HudBlockingStatus { get { return _hudBlockingStatus; } }
+        internal static string PopulationHudLine { get { return _populationHudLine; } }
         internal static bool IsNativePurchaseInProgress
         { get { return _activeRuntime != null && _activeRuntime._nativePurchaseTransactionActive; } }
         internal static bool HasUnresolvedPurchase
@@ -67,6 +72,20 @@ namespace BetterKingdom.Collectors
             internal int AssociatedDroppables;
             internal bool AmbiguousItemIdentity;
             internal bool IsBakery;
+        }
+
+        private struct BakeryRecruitmentSnapshot
+        {
+            internal int BreadStock;
+            internal int BeggarsEnRoute;
+            internal int BeggarsEating;
+            internal int UnassignedBread;
+            internal int RecruitmentPipeline;
+            internal int AvailableShopSlots;
+            internal int ActiveBakeries;
+            internal int RecruitableBakeries;
+            internal bool HasBeggarSource;
+            internal bool BeggarSourceKnown;
         }
 
 #if !BETTERKINGDOM_MACOS
@@ -368,8 +387,10 @@ namespace BetterKingdom.Collectors
             if (now >= _nextArcherSample)
             {
                 _nextArcherSample = now + 1f;
+                string archerSnapshotReason;
                 _lastArcherSnapshotAvailable = ArcherPopulationResolver.TryRead(kingdom,
-                    out _lastArcherSnapshot, out _);
+                    out _lastArcherSnapshot, out archerSnapshotReason);
+                _lastArcherSnapshotReason = archerSnapshotReason;
                 _lastArcherSnapshotComplete = _lastArcherSnapshotAvailable && _lastArcherSnapshot.Unresolved == 0;
             }
             int independentCap = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
@@ -437,19 +458,6 @@ namespace BetterKingdom.Collectors
             if (AutoBankerRules.IsOnePurchaseTestBlocked(onePurchaseTestMode, _ledger.TestPurchaseCompleted))
             { SetSummary("CanPurchase", "NO"); Block("TEST_PURCHASE_ALREADY_COMPLETED", "OnePurchaseTestMode=true and the persisted campaign test purchase is already complete"); return; }
 
-            if (!bankAvailable || banker == null)
-            {
-                string reasonCode = bankReason != null && bankReason.IndexOf("island-transition", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "BANK_ISLAND_MISMATCH" : "BANK_BALANCE_UNAVAILABLE";
-                Block(reasonCode, "no live Banker was resolved for island=" + island + "; reason=" + (bankReason ?? "unavailable"));
-                return;
-            }
-            if (spendableBankCoins <= 0)
-            {
-                Block("INSUFFICIENT_BANK_FUNDS", "no coins are available above the configured bank reserve");
-                return;
-            }
-
             string shopReason;
             int outstandingScythes, outstandingHammers, outstandingBows, allOutstandingTools;
             if (!TryCountUnclaimedNativeTools(out outstandingScythes, out outstandingHammers, out outstandingBows,
@@ -466,36 +474,121 @@ namespace BetterKingdom.Collectors
             Smoke("SMOKE-016", "PASS", "Active unpicked native shop-linked DroppableTools: Scythes=" + outstandingScythes +
                 "; Hammers=" + outstandingHammers + "; Bows=" + outstandingBows + "; total target tools=" + allOutstandingTools + ".");
 
-            int eligiblePeasants;
-            bool peasantsKnown = TryCountAvailablePeasants(out eligiblePeasants);
+            bool smartRecruitmentEnabled = Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value;
+            bool autoRecruitmentEnabled = Plugin.AutoRecruitment != null && Plugin.AutoRecruitment.Value;
+            SmartPopulationSnapshot population;
+            string populationReason;
+            bool populationKnown = SmartRecruitmentPopulation.TryReadCached(kingdom, out population, out populationReason);
+            int eligiblePeasants = populationKnown ? population.AvailablePeasants : 0;
+            bool peasantsKnown = populationKnown;
+            if (!peasantsKnown && !smartRecruitmentEnabled)
+                peasantsKnown = TryCountAvailablePeasants(out eligiblePeasants);
             if (!peasantsKnown)
             {
                 eligiblePeasants = 0;
                 SetSummary("Peasants", "UNKNOWN");
-                Smoke("SMOKE-014", "UNKNOWN", "Peasant scan failed; tool purchases are withheld, but Bakery purchases do not reserve Peasants.", null, true);
+                Smoke("SMOKE-014", "UNKNOWN", "Native Peasant population is unavailable; tool purchases are withheld: " + populationReason, null, true);
             }
             else
             {
                 SetSummary("Peasants", eligiblePeasants);
                 Smoke("SMOKE-014", eligiblePeasants > 0 ? "PASS" : "FAIL", "Available unassigned Peasants=" + eligiblePeasants + ".");
             }
+            int reservePeasants = smartRecruitmentEnabled && Plugin.ReservePeasants != null
+                ? Math.Max(0, Plugin.ReservePeasants.Value) : 0;
             int unreservedPeasants = peasantsKnown
-                ? AutoBankerRules.GetUnreservedPeasants(eligiblePeasants, allOutstandingTools) : 0;
+                ? smartRecruitmentEnabled
+                    ? SmartRecruitmentPopulation.ToolEligiblePeasants(eligiblePeasants, allOutstandingTools, reservePeasants)
+                    : AutoBankerRules.GetUnreservedPeasants(eligiblePeasants, allOutstandingTools)
+                : 0;
             int farmerDeficit = AutoBankerRules.Deficit(farmerTarget, farmers, outstandingScythes);
             int workerDeficit = AutoBankerRules.Deficit(workerTarget, workers, outstandingHammers);
             int archerDeficit = _lastArcherSnapshotComplete
                 ? Math.Min(unreservedPeasants, AutoBankerRules.GetArcherPurchaseDeficit(independentCap,
                     _lastArcherSnapshot.Free, _lastArcherSnapshot.AvailableKnightSlots, outstandingBows))
                 : 0;
-            int bakeryDeficit;
-            string bakeryReason;
-            if (!TryCountBakeryVacancies(out bakeryDeficit, out bakeryReason))
+            bool populationTargetKnown = populationKnown && _lastArcherSnapshotComplete;
+            int requiredPopulation = 0;
+            int populationDeficit = 0;
+            if (populationTargetKnown)
             {
-                bakeryDeficit = 0;
+                long escortTarget = (long)_lastArcherSnapshot.KnightAttached + _lastArcherSnapshot.AvailableKnightSlots;
+                int escortArchers = escortTarget > int.MaxValue ? int.MaxValue : Math.Max(0, (int)escortTarget);
+                requiredPopulation = SmartRecruitmentPopulation.RequiredPopulation(farmerTarget, workerTarget,
+                    independentCap, escortArchers, reservePeasants, population.Knights);
+                populationDeficit = SmartRecruitmentPopulation.PopulationDeficit(requiredPopulation, population.Residents);
+            }
+
+            BakeryRecruitmentSnapshot bakerySnapshot;
+            string bakeryReason;
+            bool bakerySnapshotKnown = TryCountBakeryRecruitmentSnapshot(kingdom, population, populationKnown,
+                out bakerySnapshot, out bakeryReason);
+            int bakeryDeficit = 0;
+            if (!bakerySnapshotKnown)
+            {
                 Smoke("SMOKE-015", "UNKNOWN", "Bakery stock/capacity is unavailable; Bakery purchases are withheld while other purchase categories remain eligible: " + bakeryReason, null, true);
             }
-            else if (!string.IsNullOrEmpty(bakeryReason))
-                Smoke("SMOKE-015", "UNKNOWN", "One or more Bakery entries were withheld from AutoBuy because their native stock/capacity could not be validated: " + bakeryReason, null, true);
+            else
+            {
+                if (!autoRecruitmentEnabled) bakeryDeficit = 0;
+                else if (smartRecruitmentEnabled)
+                {
+                    if (populationTargetKnown && bakerySnapshot.BeggarSourceKnown && bakerySnapshot.HasBeggarSource)
+                        bakeryDeficit = SmartRecruitmentPopulation.BakeryPurchaseDemand(requiredPopulation,
+                            population.Residents, bakerySnapshot.BreadStock, bakerySnapshot.BeggarsEnRoute,
+                            bakerySnapshot.BeggarsEating, bakerySnapshot.AvailableShopSlots);
+                }
+                else bakeryDeficit = bakerySnapshot.AvailableShopSlots;
+            }
+
+            if (!populationTargetKnown)
+            {
+                _populationHudLine = "Population --/-- · Free " + (peasantsKnown ? eligiblePeasants.ToString() : "--") +
+                    " · Gap -- · UNKNOWN";
+                SetSummary("PopulationTarget", "UNKNOWN (" +
+                    (populationReason ?? _lastArcherSnapshotReason ?? "Archer/escort snapshot incomplete") + ")");
+                SetSummary("RecruitmentStatus", "UNKNOWN");
+            }
+            else
+            {
+                string recruitmentStatus = GetRecruitmentStatus(populationDeficit, bakerySnapshotKnown,
+                    bakerySnapshot, autoRecruitmentEnabled, bankAvailable, spendableBankCoins);
+                _populationHudLine = "Population " + population.Residents + "/" + requiredPopulation +
+                    " · Free " + population.AvailablePeasants + " · Gap " + populationDeficit +
+                    " · " + recruitmentStatus;
+                SetSummary("PopulationTarget", population.Residents + " / " + requiredPopulation +
+                    "; FreePeasants=" + population.AvailablePeasants + "; Deficit=" + populationDeficit +
+                    "; EscortArchers=" + (_lastArcherSnapshot.KnightAttached + _lastArcherSnapshot.AvailableKnightSlots));
+                SetSummary("RecruitmentStatus", recruitmentStatus);
+            }
+            SetSummary("BakeryRecruitment", bakerySnapshotKnown
+                ? "Bread=" + bakerySnapshot.BreadStock + "; enroute=" + bakerySnapshot.BeggarsEnRoute +
+                    "; eating=" + bakerySnapshot.BeggarsEating +
+                    "; unassigned=" + bakerySnapshot.UnassignedBread + "; BakeryCapacity=" + bakerySnapshot.AvailableShopSlots
+                : "UNKNOWN (" + bakeryReason + ")");
+            SetSummary("RecruitmentGate", SmartRecruitmentPopulation.LastRecruitmentGateIssue ?? "READY");
+            Smoke("SMOKE-015", bakerySnapshotKnown ? "PASS" : "UNKNOWN",
+                bakerySnapshotKnown
+                    ? "Island-wide Bakery stock=" + bakerySnapshot.BreadStock + "; Beggars en route=" + bakerySnapshot.BeggarsEnRoute +
+                        "; eating=" + bakerySnapshot.BeggarsEating +
+                        "; free native slots=" + bakerySnapshot.AvailableShopSlots + "; active Bakeries=" + bakerySnapshot.ActiveBakeries +
+                        "; Beggar source=" + (bakerySnapshot.BeggarSourceKnown ? bakerySnapshot.HasBeggarSource.ToString() : "UNKNOWN") +
+                        "; planned bread demand=" + bakeryDeficit + "."
+                    : "Native Bakery state is unavailable; automatic bread purchases are withheld: " + bakeryReason,
+                null, !bakerySnapshotKnown);
+
+            if (!bankAvailable || banker == null)
+            {
+                string reasonCode = bankReason != null && bankReason.IndexOf("island-transition", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "BANK_ISLAND_MISMATCH" : "BANK_BALANCE_UNAVAILABLE";
+                Block(reasonCode, "no live Banker was resolved for island=" + island + "; reason=" + (bankReason ?? "unavailable"));
+                return;
+            }
+            if (spendableBankCoins <= 0)
+            {
+                Block("INSUFFICIENT_BANK_FUNDS", "no coins are available above the configured bank reserve");
+                return;
+            }
             int totalDemand = AutoBankerRules.TotalDeficit(farmerDeficit, workerDeficit, archerDeficit, bakeryDeficit);
             if (_batchActive) _batchRemainingDeficit = totalDemand;
             Player player = resolvedPlayer;
@@ -590,7 +683,9 @@ namespace BetterKingdom.Collectors
                     ? AutoBankerRules.GetMaximumBatchBakeryPurchaseCount(shopMaxItems - associatedDroppables,
                         shopMaxItems, associatedDroppables, bankCoins, reserve, price)
                     : AutoBankerRules.GetMaximumBatchPurchaseCount(plan.Deficit,
-                        eligiblePeasants, allOutstandingTools, shopMaxItems, associatedDroppables, bankCoins, reserve, price);
+                        smartRecruitmentEnabled ? unreservedPeasants : eligiblePeasants,
+                        smartRecruitmentEnabled ? 0 : allOutstandingTools,
+                        shopMaxItems, associatedDroppables, bankCoins, reserve, price);
                 int selectedShopInstanceId = SafeInstanceId(shop);
                 SetSummary("ShopFound", "YES (" + shopTag + ", instanceId=" + selectedShopInstanceId + ")");
                 Smoke("SMOKE-015", "PASS", "Selected shop=" + shopTag + "; instanceId=" + selectedShopInstanceId + ".");
@@ -758,6 +853,10 @@ namespace BetterKingdom.Collectors
             int availableCount = 0;
             int busyCount = 0;
             string bakeryIssue = null;
+            PayableShop firstBakeryCandidate = null;
+            int firstBakeryCandidateId = 0;
+            PayableShop nextBakeryCandidate = null;
+            int nextBakeryCandidateId = 0;
             for (int i = 0; i < objects.Length; i++)
             {
                 PayableShop shop = null;
@@ -838,8 +937,31 @@ namespace BetterKingdom.Collectors
                         if (AutoBankerRules.GetAvailableShopSlots(shop.maxItems, breadStock) <= 0) continue;
                     }
 
-                    availableCount++;
-                    selected = shop;
+                    if (bakeryShop)
+                    {
+                        if (instanceId == 0)
+                        {
+                            reason = "SHOP_INVALID: active Bakery has no stable Unity instance ID";
+                            continue;
+                        }
+                        availableCount++;
+                        if (firstBakeryCandidate == null || instanceId < firstBakeryCandidateId)
+                        {
+                            firstBakeryCandidate = shop;
+                            firstBakeryCandidateId = instanceId;
+                        }
+                        if (_hasBakeryShopCursor && instanceId > _lastBakeryShopInstanceId &&
+                            (nextBakeryCandidate == null || instanceId < nextBakeryCandidateId))
+                        {
+                            nextBakeryCandidate = shop;
+                            nextBakeryCandidateId = instanceId;
+                        }
+                    }
+                    else
+                    {
+                        availableCount++;
+                        selected = shop;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -849,7 +971,13 @@ namespace BetterKingdom.Collectors
                 }
             }
 
-            if (bakeryShop && availableCount > 0) return true;
+            if (bakeryShop && availableCount > 0 && firstBakeryCandidate != null)
+            {
+                selected = nextBakeryCandidate ?? firstBakeryCandidate;
+                _lastBakeryShopInstanceId = SafeInstanceId(selected);
+                _hasBakeryShopCursor = true;
+                return true;
+            }
             if (availableCount == 1) return true;
             selected = null;
             reason = availableCount > 1
@@ -888,9 +1016,26 @@ namespace BetterKingdom.Collectors
         }
 
         [HideFromIl2Cpp]
-        private bool TryCountBakeryVacancies(out int vacancies, out string reason)
+        private static string GetRecruitmentStatus(int populationDeficit, bool bakerySnapshotKnown,
+            BakeryRecruitmentSnapshot bakery, bool autoRecruitmentEnabled, bool bankAvailable, int spendableBankCoins)
         {
-            vacancies = 0;
+            if (populationDeficit <= 0) return "POPULATION FULL";
+            if (!bakerySnapshotKnown) return "UNKNOWN";
+            if (bakery.BeggarsEnRoute > 0 || bakery.BeggarsEating > 0) return "RECRUITING";
+            if (!bakery.BeggarSourceKnown || !bakery.HasBeggarSource || bakery.RecruitableBakeries <= 0)
+                return "NO AVAILABLE CAMP OR BAKERY";
+            if (bakery.BreadStock > 0) return "WAITING FOR RECRUITS";
+            if (bakery.AvailableShopSlots <= 0) return "NO AVAILABLE CAMP OR BAKERY";
+            if (!autoRecruitmentEnabled) return "WAITING FOR RECRUITS";
+            if (!bankAvailable || spendableBankCoins <= 0) return "INSUFFICIENT FUNDS";
+            return "RECRUITING";
+        }
+
+        [HideFromIl2Cpp]
+        private bool TryCountBakeryRecruitmentSnapshot(Kingdom kingdom, SmartPopulationSnapshot population,
+            bool populationKnown, out BakeryRecruitmentSnapshot snapshot, out string reason)
+        {
+            snapshot = default(BakeryRecruitmentSnapshot);
             reason = null;
             try
             {
@@ -902,23 +1047,54 @@ namespace BetterKingdom.Collectors
                 for (int i = 0; i < shops.Length; i++)
                 {
                     PayableShop shop = shops[i] == null ? null : shops[i].TryCast<PayableShop>();
-                    if (shop == null || shop.gameObject == null || shop.GetComponent<Baker>() == null ||
+                    if (shop == null || shop.gameObject == null ||
                         !shop.isActiveAndEnabled || !shop.gameObject.activeInHierarchy) continue;
                     Scene scene = shop.gameObject.scene;
                     if (!scene.IsValid() || !scene.isLoaded || scene.handle != activeScene.handle) continue;
+                    Baker baker = shop.GetComponent<Baker>();
+                    if (baker == null) continue;
                     ShopTag tag = shop.GetComponent<ShopTag>();
                     if (tag == null || tag.type != PayableShop.ShopType.ShopArtisan)
-                    { reason = "an active Baker has no matching native ShopArtisan ShopTag"; continue; }
+                    { reason = "an active Baker has no matching native ShopArtisan ShopTag"; return false; }
                     WorkableBuilding building = GameAccess.Read<WorkableBuilding>(shop, "_workableBuilding");
                     if (building != null && building.UnderConstruction) continue;
                     if (shop.maxItems <= 0)
-                    { reason = "an active Bakery has no positive native stock capacity"; continue; }
-                    if (!TryGetPlanningShopStock(shop, out _, out int associatedItems, out string stockReason))
-                    { reason = "native Bakery stock is ambiguous: " + stockReason; continue; }
+                    { reason = "an active Bakery has no positive native stock capacity"; return false; }
+                    if (!TryGetPlanningShopStock(shop, out int breadCount, out int associatedItems, out string stockReason))
+                    { reason = "native Bakery stock is ambiguous: " + stockReason; return false; }
                     int freeSlots = AutoBankerRules.GetAvailableShopSlots(shop.maxItems, associatedItems);
-                    if (freeSlots < 0) { reason = "native Bakery capacity or stock is invalid"; continue; }
-                    long total = (long)vacancies + freeSlots;
-                    vacancies = total > int.MaxValue ? int.MaxValue : (int)total;
+                    if (freeSlots < 0) { reason = "native Bakery capacity or stock is invalid"; return false; }
+
+                    long totalBread = (long)snapshot.BreadStock + breadCount;
+                    snapshot.BreadStock = totalBread > int.MaxValue ? int.MaxValue : (int)totalBread;
+                    snapshot.ActiveBakeries++;
+                    if (baker.maxBeggars > 0)
+                    {
+                        snapshot.RecruitableBakeries++;
+                        if (shop.Currency == CurrencyType.Coins)
+                        {
+                            long totalSlots = (long)snapshot.AvailableShopSlots + freeSlots;
+                            snapshot.AvailableShopSlots = totalSlots > int.MaxValue ? int.MaxValue : (int)totalSlots;
+                        }
+                    }
+                }
+
+                if (!SmartRecruitmentPopulation.TryGetBakeryRecruitmentPipeline(snapshot.BreadStock,
+                    populationKnown ? population.BeggarsEnRoute : 0,
+                    populationKnown ? population.BeggarsEating : 0,
+                    out snapshot.UnassignedBread, out snapshot.RecruitmentPipeline))
+                { reason = "island-wide native bread stock does not reconcile with Beggars already assigned to Bakeries"; return false; }
+                snapshot.BeggarsEnRoute = populationKnown ? population.BeggarsEnRoute : 0;
+                snapshot.BeggarsEating = populationKnown ? population.BeggarsEating : 0;
+                if (populationKnown)
+                {
+                    bool hasBeggarSource;
+                    string sourceReason;
+                    if (!SmartRecruitmentPopulation.TryHasBeggarSource(kingdom, population,
+                        out hasBeggarSource, out sourceReason))
+                    { reason = sourceReason; return false; }
+                    snapshot.BeggarSourceKnown = true;
+                    snapshot.HasBeggarSource = hasBeggarSource;
                 }
                 return true;
             }
@@ -1877,7 +2053,7 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { SmokeError("component=Peasant; method=FindObjectsByType/TryCountAvailablePeasants; phase=population-count; count remains UNKNOWN", ex, null); count = 0; return false; }
         }
 
-        private static bool TryCountUsableFarmPlots(Kingdom kingdom, out int plots)
+        internal static bool TryCountUsableFarmPlots(Kingdom kingdom, out int plots)
         {
             plots = 0;
             if (kingdom == null || kingdom.Farmlands == null) return false;

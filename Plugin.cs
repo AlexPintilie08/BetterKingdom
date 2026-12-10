@@ -19,7 +19,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> VillageHudVisible;
         internal static ConfigEntry<int> VillageHudX, VillageHudY, VillageHudFontSize;
         internal static ConfigEntry<bool> VillageHudDetailedMode;
-        internal static ConfigEntry<bool> AutoBankerEnabled, AutoRecruitment, EnableAutomaticPurchases, AutoBankerOnePurchaseTestMode, DetailedAutomationLog;
+        internal static ConfigEntry<bool> AutoBankerEnabled, AutoRecruitment, SmartRecruitmentEnabled, EnableAutomaticPurchases, AutoBankerOnePurchaseTestMode, DetailedAutomationLog;
         internal static ConfigEntry<int> BankReserve;
         internal static ConfigEntry<bool> EnableExtendedPlayerBag, EnableAutoDeposit;
         internal static ConfigEntry<int> PlayerBagCapacityValue;
@@ -34,7 +34,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> DiagnosticRunEnhancedStatues, DiagnosticRunAutoBanker;
         internal static ConfigEntry<bool> DiagnosticRunVillageHUD;
         internal static ConfigEntry<bool> DiagnosticRunWallIntegrity, DiagnosticRunDayClock;
-        internal static ConfigEntry<int> WorkerTarget;
+        internal static ConfigEntry<int> WorkerTarget, ReservePeasants;
         internal static ConfigEntry<float> AutomationInterval;
         internal static ConfigEntry<string> CampaignKey;
         internal static ConfigEntry<bool> EnableIntegratedDayClock, IntegratedDayClockVisible;
@@ -100,7 +100,12 @@ namespace BetterKingdom.Collectors
             VillageHudFontSize = Config.Bind("HUD", "FontSize", VillageHUDRenderer.ReadLegacyFontSize(Paths.ConfigPath, 18), "Pixel font size; Coins/Gems render larger than statistics.");
             VillageHudDetailedMode = Config.Bind("HUD", "DetailedMode", false, "Show every VillageHUD detail row; normal mode uses a compact nine-line layout.");
             AutoBankerEnabled = Config.Bind("AutoBanker", "Enabled", false, "Enable AutoBanker planning and the optional Banker-funded native shop purchases.");
-            AutoRecruitment = Config.Bind("AutoBanker", "AutoRecruitment", false, "Report target deficits for native Farmers, workers, and archers.");
+            AutoRecruitment = Config.Bind("AutoBanker", "AutoRecruitment", true,
+                "Allow native Bakery-based Beggar recruitment; direct player recruitment with coins remains available when this is disabled.");
+            SmartRecruitmentEnabled = Config.Bind("AutoBanker", "SmartRecruitmentEnabled", true,
+                "Limit automatic native tool and Bakery purchases to island population demand, counting bread already in stock and Beggars already assigned to a Bakery.");
+            ReservePeasants = Config.Bind("AutoBanker", "ReservePeasants", 10,
+                "Keep this many unassigned Peasants outside automatic tool reservations; Bakery demand counts this reserve in the target population.");
             EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while reserve, population, persistence, and world-authority checks pass.");
             AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", false, "Optional diagnostic safety mode: permit at most one confirmed native tool purchase per campaign. Disabled by default so serial purchases can satisfy current population deficits.");
             BankReserve = Config.Bind("AutoBanker", "BankReserve", 200, "Minimum native Banker balance to preserve before any automated purchase.");
