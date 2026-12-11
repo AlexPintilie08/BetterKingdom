@@ -18,8 +18,10 @@ namespace BetterKingdom.Collectors
         private static float _nextSceneObjectDiscovery;
         private static float _nextWarning;
         private static string _lastWarning;
-        private static string _peasantsLine = "Villagers --";
+        private static string _peasantsLine = "Peasants --";
+        private static string _populationSummaryLine = "Population --/--";
         private static string _farmerLine = "Farmers --";
+        private static string _escortLine = "Escorts --/--";
         private static string _knightLine = "Knights --";
         private static string _pikeLine = "Pikes --";
         private static string _archerLine = "Archers --";
@@ -27,6 +29,9 @@ namespace BetterKingdom.Collectors
         private static string _archerKnightLine = "  With knights --";
         private static string _workerCountLine = "Builders -- / 100";
         private static string _currencyLine = "Coins -- · Gems --";
+        private static string _walletLine = "Wallet --/--";
+        private static string _gemsLine = "Gems --";
+        private static string _recruitmentLine = "Recruitment UNKNOWN";
         private static string _workerSideLine = "  Left -- · Right --";
         private static string _workerAvailabilityLine = "  Busy -- · Free --";
         private static string _farmLine = "Plots -- · Farms --";
@@ -42,9 +47,43 @@ namespace BetterKingdom.Collectors
         private static string _wallLossLine = "Observed losses · L -- · R --";
         private static string _bankLine = "Bank --";
         private static string _automationLine = "AutoBuy OFF · Deposit ON";
+        private static string _bakeryEconomyLine = "Bakery --";
         private static int _automationState = -1;
         private static string _automationBlockCode;
         private static string _text;
+        private static Texture2D _kingdomTitleTexture;
+        private static Texture2D _kingdomBodyTexture;
+        private static Texture2D _economyTitleTexture;
+        private static Texture2D _bankTexture;
+        private static Texture2D _walletTexture;
+        private static Texture2D _gemsTexture;
+        private static Texture2D _automationTexture;
+        private static Texture2D _recruitmentTexture;
+        private static Texture2D _bakeryTexture;
+        private static Rect _kingdomPanelRect;
+        private static Rect _economyPanelRect;
+        private static Rect _kingdomTitleRect;
+        private static Rect _kingdomBodyRect;
+        private static Rect _economyTitleRect;
+        private static Rect _bankRect;
+        private static Rect _walletRect;
+        private static Rect _gemsRect;
+        private static Rect _recruitmentRect;
+        private static Rect _bakeryRect;
+        private static Rect _automationRect;
+        private static Color _recruitmentTint = Color.white;
+        private static Color _automationTint = Color.white;
+        private static int _preparedScreenWidth = -1;
+        private static int _preparedScreenHeight = -1;
+        private static int _preparedFontSize = -1;
+        private static bool _preparedDetailedMode;
+        private static float _preparedHudScale = -1f;
+        private static int _farmerCount = -1;
+        private static int _farmerTargetCount = -1;
+        private static ArcherPopulationSnapshot _latestArcherPopulation;
+        private static SmartPopulationSnapshot _latestPopulation;
+        private static bool _hasLatestArcherPopulation;
+        private static bool _hasLatestPopulation;
         private static string _lastDiagnosticState;
         private static string _lastArcherDiagnosticState;
         private static string _lastPikeDiagnosticState;
@@ -76,8 +115,8 @@ namespace BetterKingdom.Collectors
         private static int _lastRightWallDiagnosticMax = int.MinValue;
         private static float _nextWallHealthDiagnostic;
         private static string _pendingWallHealthDiagnostic;
-        private static readonly string[] _textInputSnapshot = new string[23];
-        private static readonly string[] _previousTextInputSnapshot = new string[23];
+        private static readonly string[] _textInputSnapshot = new string[30];
+        private static readonly string[] _previousTextInputSnapshot = new string[30];
         private static readonly HashSet<int> _seenArcherIds = new HashSet<int>();
         private static readonly HashSet<int> _pikemanIds = new HashSet<int>();
         private static readonly HashSet<int> _ninjaIds = new HashSet<int>();
@@ -144,6 +183,9 @@ namespace BetterKingdom.Collectors
             _sceneKingdomId = kingdomId;
             if (contextChanged)
             {
+                PixelTextRenderer.CleanupVillageTextures();
+                _preparedScreenWidth = -1;
+                _preparedScreenHeight = -1;
                 ClearSceneObjectCache();
                 _cliffSampleAttempts = 1;
                 _nextCliffRetry = Time.unscaledTime + 2f;
@@ -202,8 +244,13 @@ namespace BetterKingdom.Collectors
 
                 bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
                 bool layoutChanged = detailedMode != _lastDetailedMode;
-                if ((sampleDue || layoutChanged || _text == null) &&
-                    (RenderedInputsChanged(detailedMode) || _text == null)) RebuildText();
+                bool renderedInputsChanged = (sampleDue || layoutChanged || _text == null) &&
+                    (RenderedInputsChanged(detailedMode) || _text == null);
+                if (renderedInputsChanged) RebuildText();
+                _recruitmentTint = RecruitmentTint();
+                _automationTint = AutomationTint();
+                PrepareHudTextures(renderedInputsChanged || Screen.width != _preparedScreenWidth ||
+                    Screen.height != _preparedScreenHeight);
             }
             catch (Exception ex)
             {
@@ -213,76 +260,180 @@ namespace BetterKingdom.Collectors
             }
         }
 
+        private static void PrepareHudTextures(bool inputsChanged)
+        {
+            PixelTextRenderer.PrepareRenderResources();
+            bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
+            int configuredFont = Plugin.VillageHudFontSize == null ? 18 : Plugin.VillageHudFontSize.Value;
+            float hudScale = Plugin.VillageHudScale == null ? 1f : Mathf.Clamp(Plugin.VillageHudScale.Value, 0.75f, 1.5f);
+            int fontSize = Mathf.Clamp(Mathf.RoundToInt((detailedMode ? configuredFont : VillageHudTextRules.CompactFontSize(configuredFont)) * hudScale), 1, 36);
+            if (!inputsChanged && _preparedScreenWidth == Screen.width && _preparedScreenHeight == Screen.height &&
+                _preparedFontSize == fontSize && _preparedDetailedMode == detailedMode &&
+                Mathf.Abs(_preparedHudScale - hudScale) < 0.001f) return;
+
+            _preparedScreenWidth = Screen.width;
+            _preparedScreenHeight = Screen.height;
+            _kingdomPanelRect = default(Rect);
+            _economyPanelRect = default(Rect);
+            _kingdomTitleRect = default(Rect);
+            _kingdomBodyRect = default(Rect);
+            _economyTitleRect = default(Rect);
+            _bankRect = default(Rect);
+            _walletRect = default(Rect);
+            _gemsRect = default(Rect);
+            _recruitmentRect = default(Rect);
+            _bakeryRect = default(Rect);
+            _automationRect = default(Rect);
+            _preparedFontSize = fontSize;
+            _preparedDetailedMode = detailedMode;
+            _preparedHudScale = hudScale;
+            const float preferredScale = 1.2f;
+            const int padding = 8;
+            const int rowGap = 3;
+            int maximumWidth = Math.Max(1, Mathf.FloorToInt(Math.Min(HudLayoutRules.VillageHudWidth, Screen.width - 40) / preferredScale));
+            int availableHeight = Math.Max(1, Mathf.FloorToInt((Screen.height - HudLayoutRules.SteamCounterClearance - 24) / preferredScale));
+            fontSize = HudLayoutRules.FitVillageFontSize(fontSize, maximumWidth, availableHeight, _text ?? string.Empty);
+            int titleFontSize = Math.Max(10, fontSize - 2);
+            _kingdomTitleTexture = PixelTextRenderer.SectionTitleTexture("KINGDOM", titleFontSize, maximumWidth, false);
+            _kingdomBodyTexture = PixelTextRenderer.VillageTexture(_text ?? string.Empty, fontSize, maximumWidth);
+
+            int moneyWidth = Math.Max(1, Mathf.FloorToInt(HudLayoutRules.MoneyHudMaximumWidth(Screen.width) / preferredScale));
+            string moneyMeasure = _bankLine + "\n" + _walletLine + "\n" + _gemsLine + "\n" +
+                _recruitmentLine + "\n" + _bakeryEconomyLine + "\n" + _automationLine;
+            int moneyFont = HudLayoutRules.FitVillageFontSize(fontSize, moneyWidth, availableHeight, moneyMeasure);
+            _economyTitleTexture = PixelTextRenderer.SectionTitleTexture("ECONOMY", titleFontSize, moneyWidth, true);
+            _bankTexture = PixelTextRenderer.BankTexture(_bankLine, moneyFont, moneyWidth);
+            _walletTexture = PixelTextRenderer.CurrencyTexture(_walletLine, moneyFont, moneyWidth);
+            _gemsTexture = PixelTextRenderer.GemsTexture(_gemsLine, moneyFont, moneyWidth);
+            _recruitmentTexture = PixelTextRenderer.RecruitmentTexture(_recruitmentLine, moneyFont, moneyWidth);
+            _bakeryTexture = string.IsNullOrEmpty(_bakeryEconomyLine) ? null : PixelTextRenderer.BakeryTexture(_bakeryEconomyLine, moneyFont, moneyWidth);
+            _automationTexture = PixelTextRenderer.AutomationTexture(_automationLine, moneyFont, moneyWidth);
+
+            if (_kingdomTitleTexture == null || _kingdomBodyTexture == null || _economyTitleTexture == null ||
+                _bankTexture == null || _walletTexture == null || _gemsTexture == null ||
+                _recruitmentTexture == null || _automationTexture == null) return;
+
+            int kingdomContentWidth = Math.Max(_kingdomTitleTexture.width, _kingdomBodyTexture.width);
+            int kingdomContentHeight = _kingdomTitleTexture.height + 4 + _kingdomBodyTexture.height;
+            int kingdomWidth = Mathf.CeilToInt(kingdomContentWidth * preferredScale) + padding * 2;
+            int kingdomHeight = Mathf.CeilToInt(kingdomContentHeight * preferredScale) + padding * 2;
+            HudLayoutRules.ClampVillageHudOrigin(Plugin.VillageHudX == null ? 12 : Plugin.VillageHudX.Value,
+                Plugin.VillageHudY == null ? HudLayoutRules.SteamCounterClearance : Plugin.VillageHudY.Value,
+                kingdomWidth, kingdomHeight, Screen.width, Screen.height, out int kingdomX, out int kingdomY);
+            HudPanelBounds kingdomBounds = HudLayoutRules.VillageHud(kingdomX, kingdomY, kingdomWidth, kingdomHeight);
+            HudPanelBounds clockBounds = HudLayoutRules.DayClock(Screen.width, Screen.height);
+            if (HudLayoutRules.Overlaps(kingdomBounds, clockBounds))
+            {
+                kingdomY = Math.Max(0, Math.Min(Screen.height - kingdomHeight, HudLayoutRules.SteamCounterClearance));
+                kingdomBounds = HudLayoutRules.VillageHud(kingdomX, kingdomY, kingdomWidth, kingdomHeight);
+            }
+
+            int economyContentWidth = MaxWidth(_economyTitleTexture, _bankTexture, _walletTexture, _gemsTexture,
+                _recruitmentTexture, _bakeryTexture, _automationTexture);
+            int economyContentHeight = _economyTitleTexture.height + 4 + _bankTexture.height + rowGap +
+                _walletTexture.height + rowGap + _gemsTexture.height + rowGap + _recruitmentTexture.height +
+                (_bakeryTexture == null ? 0 : rowGap + _bakeryTexture.height) + rowGap + _automationTexture.height;
+            int economyWidth = Mathf.CeilToInt(economyContentWidth * preferredScale) + padding * 2;
+            int economyHeight = Mathf.CeilToInt(economyContentHeight * preferredScale) + padding * 2;
+            if (!HudLayoutRules.TryPlaceMoneyHud(economyWidth, economyHeight, Screen.width, Screen.height,
+                out int economyX, out int economyY)) return;
+            HudPanelBounds economyBounds = new HudPanelBounds(economyX, economyY, economyWidth, economyHeight);
+            if (HudLayoutRules.Overlaps(economyBounds, kingdomBounds))
+            {
+                int belowKingdomY = Mathf.CeilToInt(kingdomBounds.Bottom + 8f);
+                HudPanelBounds belowKingdom = new HudPanelBounds(economyX, belowKingdomY, economyWidth, economyHeight);
+                if (belowKingdom.Bottom <= Screen.height && !HudLayoutRules.Overlaps(belowKingdom, clockBounds))
+                    economyBounds = belowKingdom;
+                else return;
+            }
+            _kingdomPanelRect = new Rect(kingdomBounds.X, kingdomBounds.Y, kingdomBounds.Width, kingdomBounds.Height);
+            _economyPanelRect = new Rect(economyBounds.X, economyBounds.Y, economyBounds.Width, economyBounds.Height);
+            float drawKingdomX = kingdomBounds.X + padding;
+            float drawKingdomY = kingdomBounds.Y + padding;
+            _kingdomTitleRect = PreparedRect(drawKingdomX, drawKingdomY, _kingdomTitleTexture, preferredScale);
+            drawKingdomY += _kingdomTitleRect.height + 4f;
+            _kingdomBodyRect = PreparedRect(drawKingdomX, drawKingdomY, _kingdomBodyTexture, preferredScale);
+
+            float drawEconomyX = economyBounds.X + padding;
+            float drawEconomyY = economyBounds.Y + padding;
+            _economyTitleRect = PreparedRect(drawEconomyX, drawEconomyY, _economyTitleTexture, preferredScale);
+            drawEconomyY += _economyTitleRect.height + 4f;
+            _bankRect = PreparedRect(drawEconomyX, drawEconomyY, _bankTexture, preferredScale);
+            drawEconomyY += _bankRect.height + rowGap;
+            _walletRect = PreparedRect(drawEconomyX, drawEconomyY, _walletTexture, preferredScale);
+            drawEconomyY += _walletRect.height + rowGap;
+            _gemsRect = PreparedRect(drawEconomyX, drawEconomyY, _gemsTexture, preferredScale);
+            drawEconomyY += _gemsRect.height + rowGap;
+            _recruitmentRect = PreparedRect(drawEconomyX, drawEconomyY, _recruitmentTexture, preferredScale);
+            if (_bakeryTexture != null)
+            {
+                drawEconomyY += _recruitmentRect.height + rowGap;
+                _bakeryRect = PreparedRect(drawEconomyX, drawEconomyY, _bakeryTexture, preferredScale);
+            }
+            _automationRect = PreparedRect(drawEconomyX,
+                economyBounds.Bottom - padding - _automationTexture.height * preferredScale,
+                _automationTexture, preferredScale);
+        }
+
+        private static Rect PreparedRect(float x, float y, Texture2D texture, float scale)
+        {
+            return texture == null ? default(Rect) : new Rect(x, y, texture.width * scale, texture.height * scale);
+        }
+
+        private static int MaxWidth(params Texture2D[] textures)
+        {
+            int width = 0;
+            for (int i = 0; i < textures.Length; i++)
+                if (textures[i] != null && textures[i].width > width) width = textures[i].width;
+            return width;
+        }
+
         internal static void OnGUI()
         {
-            if (!Plugin.DiagnosticsRunVillageHUD) return;
+            if (!Plugin.DiagnosticsRunVillageHUD || !_ready) return;
             Event current = Event.current;
             if (current == null || current.type != EventType.Repaint) return;
             using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.VillageHudRendering))
             {
-            string renderBlock = HudParityRules.VillageRenderBlockReason(
-                Plugin.EnableHUD != null && Plugin.EnableHUD.Value,
-                Plugin.VillageHudVisible != null && Plugin.VillageHudVisible.Value,
-                _ready);
-            if (renderBlock != null)
+            if (_kingdomPanelRect.width > 0f && _kingdomBodyTexture != null)
             {
-                return;
+                PixelTextRenderer.DrawPanel(_kingdomPanelRect);
+                PixelTextRenderer.DrawPreparedTexture(_kingdomTitleRect, _kingdomTitleTexture, new Color(0.98f, 0.78f, 0.38f, 1f));
+                PixelTextRenderer.DrawPreparedTexture(_kingdomBodyRect, _kingdomBodyTexture, Color.white);
             }
-            int maximumWidth = Math.Max(1, Math.Min(HudLayoutRules.VillageHudWidth, Screen.width - 40));
-            bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
-            float hudScale = Plugin.VillageHudScale == null ? 1f : Mathf.Clamp(Plugin.VillageHudScale.Value, 0.75f, 1.5f);
-            int requestedFontSize = detailedMode
-                ? Plugin.VillageHudFontSize.Value
-                : VillageHudTextRules.CompactFontSize(Plugin.VillageHudFontSize.Value);
-            requestedFontSize = Mathf.Clamp(Mathf.RoundToInt(requestedFontSize * hudScale), 1, 36);
-            if (!string.IsNullOrEmpty(_text))
+            if (_economyPanelRect.width > 0f && _bankTexture != null && _economyTitleTexture != null)
             {
-                int fontSize = HudLayoutRules.FitVillageFontSize(requestedFontSize,
-                    maximumWidth, Screen.height, _text);
-                Texture2D texture = PixelTextRenderer.VillageTexture(_text, fontSize, maximumWidth);
-                if (texture != null)
-                {
-                    int x, y;
-                    const int padding = 8;
-                    HudLayoutRules.ClampVillageHudOrigin(Plugin.VillageHudX.Value, Plugin.VillageHudY.Value,
-                        texture.width + padding * 2, texture.height + padding * 2,
-                        Screen.width, Screen.height, out x, out y);
-                    HudPanelBounds village = HudLayoutRules.VillageHud(x, y,
-                        texture.width + padding * 2, texture.height + padding * 2);
-                    HudPanelBounds clock = HudLayoutRules.DayClock(Screen.width, Screen.height);
-                    if (!HudLayoutRules.Overlaps(village, clock))
-                    {
-                        PixelTextRenderer.DrawPanel(new Rect(x, y, village.Width, village.Height));
-                        bool drew = PixelTextRenderer.DrawVillageLabel(x + padding, y + padding, _text, fontSize, maximumWidth);
-                        if (drew && !string.Equals(_lastDiagnosticState, "render-call-complete", StringComparison.Ordinal))
-                            ReportDiagnostic("render-call-complete",
-                                "VillageHUD statistics draw completed through the pixel renderer; texture=" + texture.width + "x" + texture.height + ", panel=" + x + "," + y + ".");
-                    }
-                }
+                PixelTextRenderer.DrawPanel(_economyPanelRect);
+                PixelTextRenderer.DrawPreparedTexture(_economyTitleRect, _economyTitleTexture, new Color(0.98f, 0.78f, 0.38f, 1f));
+                PixelTextRenderer.DrawPreparedTexture(_bankRect, _bankTexture, Color.white);
+                PixelTextRenderer.DrawPreparedTexture(_walletRect, _walletTexture, Color.white);
+                PixelTextRenderer.DrawPreparedTexture(_gemsRect, _gemsTexture, new Color(0.70f, 0.86f, 1f, 1f));
+                PixelTextRenderer.DrawPreparedTexture(_recruitmentRect, _recruitmentTexture, _recruitmentTint);
+                if (_bakeryTexture != null)
+                    PixelTextRenderer.DrawPreparedTexture(_bakeryRect, _bakeryTexture, Color.white);
+                PixelTextRenderer.DrawPreparedTexture(_automationRect, _automationTexture, _automationTint);
             }
+            }
+        }
 
-            int moneyWidth = HudLayoutRules.MoneyHudMaximumWidth(Screen.width);
-            int configuredMoneyFont = Mathf.Clamp(Mathf.RoundToInt(
-                (Plugin.VillageHudFontSize == null ? 18 : Plugin.VillageHudFontSize.Value) * hudScale), 1, 36);
-            configuredMoneyFont = HudLayoutRules.FitVillageFontSize(configuredMoneyFont, moneyWidth,
-                Screen.height, _bankLine + "\n" + _currencyLine + "\n" + _automationLine);
-            Texture2D bankTexture = PixelTextRenderer.BankTexture(_bankLine, configuredMoneyFont, moneyWidth);
-            Texture2D currencyTexture = PixelTextRenderer.CurrencyTexture(_currencyLine, configuredMoneyFont, moneyWidth);
-            Texture2D automationTexture = PixelTextRenderer.CurrencyTexture(_automationLine, configuredMoneyFont, moneyWidth);
-            if (bankTexture == null || currencyTexture == null || automationTexture == null) return;
-            int moneyHeight = bankTexture.height + 6 + currencyTexture.height + 6 + automationTexture.height;
-            int contentWidth = Math.Max(bankTexture.width, Math.Max(currencyTexture.width, automationTexture.width));
-            const int moneyPadding = 8;
-            if (!HudLayoutRules.TryPlaceMoneyHud(contentWidth + moneyPadding * 2,
-                moneyHeight + moneyPadding * 2, Screen.width, Screen.height, out int panelX, out int panelY)) return;
-            PixelTextRenderer.DrawPanel(new Rect(panelX, panelY, contentWidth + moneyPadding * 2,
-                moneyHeight + moneyPadding * 2));
-            int moneyX = panelX + moneyPadding;
-            int moneyY = panelY + moneyPadding;
-            PixelTextRenderer.DrawTextureLabel(moneyX, moneyY, bankTexture);
-            PixelTextRenderer.DrawTextureLabel(moneyX, moneyY + bankTexture.height + 6, currencyTexture);
-            PixelTextRenderer.DrawTextureLabel(moneyX, moneyY + bankTexture.height + 6 + currencyTexture.height + 6, automationTexture);
-            }
+        private static Color AutomationTint()
+        {
+            if (_automationLine.IndexOf("BLOCKED", StringComparison.Ordinal) >= 0)
+                return new Color(1f, 0.46f, 0.36f, 1f);
+            return (_automationState & 1) != 0
+                ? new Color(0.60f, 0.91f, 0.58f, 1f)
+                : new Color(0.78f, 0.76f, 0.70f, 1f);
+        }
+
+        private static Color RecruitmentTint()
+        {
+            if (_recruitmentLine.IndexOf("UNKNOWN", StringComparison.Ordinal) >= 0)
+                return new Color(1f, 0.64f, 0.36f, 1f);
+            if (_recruitmentLine.IndexOf("FULL", StringComparison.Ordinal) >= 0)
+                return new Color(0.60f, 0.91f, 0.58f, 1f);
+            if (_recruitmentLine.IndexOf("RECRUITING", StringComparison.Ordinal) >= 0)
+                return new Color(0.98f, 0.82f, 0.44f, 1f);
+            return Color.white;
         }
 
         internal static void SuspendForDiagnostics()
@@ -301,6 +452,9 @@ namespace BetterKingdom.Collectors
             _sceneReady = false;
             _sceneIsland = -1;
             _sceneKingdomId = 0;
+            PixelTextRenderer.CleanupVillageTextures();
+            _preparedScreenWidth = -1;
+            _preparedScreenHeight = -1;
             _cliffSampleAttempts = 0;
             _nextCliffRetry = 0f;
             _lastWarning = null;
@@ -308,8 +462,10 @@ namespace BetterKingdom.Collectors
             _lastArcherDiagnosticState = null;
             _lastPikeDiagnosticState = null;
             _lastCliffDiagnosticState = null;
-            _peasantsLine = "Villagers --";
+            _peasantsLine = "Peasants --";
+            _populationSummaryLine = "Population --/--";
             _farmerLine = "Farmers --";
+            _escortLine = "Escorts --/--";
             _knightLine = "Knights --";
             _pikeLine = "Pikes --";
             _archerLine = "Archers --";
@@ -317,6 +473,9 @@ namespace BetterKingdom.Collectors
             _archerKnightLine = "  With knights --";
             _workerCountLine = "Builders -- / 100";
             _currencyLine = "Coins -- · Gems --";
+            _walletLine = "Wallet --/--";
+            _gemsLine = "Gems --";
+            _recruitmentLine = "Recruitment UNKNOWN";
             _workerSideLine = "  Left -- · Right --";
             _workerAvailabilityLine = "  Busy -- · Free --";
             _farmLine = "Plots -- · Farms --";
@@ -332,6 +491,7 @@ namespace BetterKingdom.Collectors
             _wallLossLine = WallDestructionHistory.DisplayLine;
             _bankLine = "Bank --";
             _automationLine = "AutoBuy OFF · Deposit ON";
+            _bakeryEconomyLine = "Bakery --";
             _automationState = -1;
             _automationBlockCode = null;
             ClearSceneObjectCache();
@@ -356,9 +516,10 @@ namespace BetterKingdom.Collectors
                 int workers = kingdom.Workers == null ? 0 : kingdom.Workers.Count;
                 int farmers = kingdom.Farmers == null ? 0 : kingdom.Farmers.Count;
                 int knights = kingdom.Knights == null ? 0 : kingdom.Knights.Count;
+                _farmerCount = farmers;
                 _farmerLine = "Farmers " + N(farmers);
                 _knightLine = "Knights " + N(knights);
-                _archerLine = "Free Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
+                _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
                 int workerTarget = Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value);
                 _workerCountLine = "Builders " + N(workers) + " / " + N(workerTarget);
                 SampleArcherDistribution(kingdom);
@@ -367,6 +528,7 @@ namespace BetterKingdom.Collectors
             catch (Exception ex)
             {
                 _farmerLine = "Farmers --";
+                _farmerCount = -1;
                 _knightLine = "Knights --";
                 _pikeLine = "Pikes --";
                 _archerLine = "Archers --";
@@ -378,17 +540,22 @@ namespace BetterKingdom.Collectors
 
             try
             {
-                bool populationPlannerActive = Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value &&
-                    Plugin.DiagnosticsRunAutoBanker &&
-                    ((Plugin.AutoBankerEnabled != null && Plugin.AutoBankerEnabled.Value) ||
-                     (Plugin.EnableAutomaticPurchases != null && Plugin.EnableAutomaticPurchases.Value));
-                if (populationPlannerActive)
-                    _peasantsLine = AutoBankerRuntime.PopulationHudLine;
+                if (SmartRecruitmentPopulation.TryReadCached(kingdom, out SmartPopulationSnapshot population, out _))
+                {
+                    _latestPopulation = population;
+                    _hasLatestPopulation = true;
+                    _peasantsLine = "Peasants " + N(population.AvailablePeasants);
+                }
                 else
-                    _peasantsLine = "Villagers " + N(CountAvailablePeasants(_peasants));
+                {
+                    _hasLatestPopulation = false;
+                    _peasantsLine = "Peasants " + N(CountAvailablePeasants(_peasants));
+                }
+                UpdatePopulationSummary();
+                _recruitmentLine = "Recruitment " + (AutoBankerRuntime.RecruitmentHudStatus ?? "UNKNOWN");
             }
             catch (Exception ex)
-            { _peasantsLine = "Villagers --"; ReportWarning("VillageHUD Peasant read failed: " + ex.GetType().Name); }
+            { _hasLatestPopulation = false; _peasantsLine = "Peasants --"; _populationSummaryLine = "Population --/--"; ReportWarning("VillageHUD Peasant read failed: " + ex.GetType().Name); }
 
             SampleWorkerAssignments(kingdom);
             SamplePendingTools();
@@ -402,13 +569,37 @@ namespace BetterKingdom.Collectors
             {
                 Player player = kingdom == null ? null : kingdom.GetPlayer(0);
                 if (player == null) throw new InvalidOperationException("Kingdom.GetPlayer(0)=null");
-                _currencyLine = "Coins " + N(player.coins) + "/" + N(AutoDeposit.ActiveWalletCoinLimit) + " · Gems " + N(player.gems);
+                _walletLine = "Wallet " + N(player.coins) + "/" + N(AutoDeposit.ActiveWalletCoinLimit);
+                _gemsLine = "Gems " + N(player.gems);
+                _currencyLine = _walletLine + " · " + _gemsLine;
             }
             catch (Exception ex)
             {
-                _currencyLine = "Coins -- · Gems --";
+                _walletLine = "Wallet --/--";
+                _gemsLine = "Gems --";
+                _currencyLine = _walletLine + " · " + _gemsLine;
                 ReportWarning("VillageHUD player currency read failed: " + ex.GetType().Name);
             }
+        }
+
+        private static void UpdatePopulationSummary()
+        {
+            if (_hasLatestPopulation && _hasLatestArcherPopulation && _farmerTargetCount >= 0)
+            {
+                long escortTarget = (long)Math.Max(0, _latestArcherPopulation.KnightAttached) +
+                    Math.Max(0, _latestArcherPopulation.AvailableKnightSlots);
+                int escorts = escortTarget > int.MaxValue ? int.MaxValue : (int)escortTarget;
+                int required = SmartRecruitmentPopulation.RequiredPopulation(
+                    _farmerTargetCount,
+                    Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value),
+                    Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value),
+                    escorts,
+                    Plugin.ReservePeasants == null ? 0 : Math.Max(0, Plugin.ReservePeasants.Value),
+                    _latestPopulation.Knights);
+                _populationSummaryLine = "Population " + N(_latestPopulation.Residents) + "/" + N(required);
+                return;
+            }
+            _populationSummaryLine = AutoBankerRuntime.PopulationHudSummaryLine ?? "Population --/--";
         }
 
         internal static void InvalidateStatistics()
@@ -526,6 +717,7 @@ namespace BetterKingdom.Collectors
 
         private static void UpdateAutomationState()
         {
+            _recruitmentLine = "Recruitment " + (AutoBankerRuntime.RecruitmentHudStatus ?? "UNKNOWN");
             bool autoBuy = Plugin.AutoBankerEnabled != null && Plugin.AutoBankerEnabled.Value &&
                 Plugin.EnableAutomaticPurchases != null && Plugin.EnableAutomaticPurchases.Value;
             bool testMode = Plugin.AutoBankerOnePurchaseTestMode != null && Plugin.AutoBankerOnePurchaseTestMode.Value;
@@ -584,7 +776,9 @@ namespace BetterKingdom.Collectors
             {
                 if (!ArcherPopulationResolver.TryRead(kingdom, out ArcherPopulationSnapshot snapshot, out string reason))
                 {
-                    _archerLine = "Free Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
+                    _hasLatestArcherPopulation = false;
+                    _escortLine = "Escorts --/--";
+                    _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
                     _archerSidesLine = "  Free · Left -- · Right --";
                     _archerKnightLine = "  Knight Archers --";
                     ReportScopedDiagnostic(ref _lastArcherDiagnosticState, "unavailable:" + reason,
@@ -593,7 +787,11 @@ namespace BetterKingdom.Collectors
                 }
 
                 int cap = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
-                _archerLine = "Free Archers " + N(snapshot.Free) + " / " + N(cap);
+                _latestArcherPopulation = snapshot;
+                _hasLatestArcherPopulation = snapshot.Unresolved == 0;
+                _archerLine = "Archers " + N(snapshot.Free) + " / " + N(cap);
+                _escortLine = "Escorts " + N(snapshot.KnightAttached) + "/" +
+                    N(snapshot.KnightAttached + snapshot.AvailableKnightSlots);
                 _archerSidesLine = "  Free · Left " + N(snapshot.FreeLeft) + " · Right " + N(snapshot.FreeRight);
                 _archerKnightLine = "  Knight Archers " + N(snapshot.KnightAttached) +
                     " · Escort slots " + N(snapshot.AvailableKnightSlots) +
@@ -608,7 +806,9 @@ namespace BetterKingdom.Collectors
             }
             catch (Exception ex)
             {
-                _archerLine = "Free Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
+                _hasLatestArcherPopulation = false;
+                _escortLine = "Escorts --/--";
+                _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
                 _archerSidesLine = "  Free · Left -- · Right --";
                 _archerKnightLine = "  Knight Archers --";
                 ReportWarning("VillageHUD archer assignment read failed: " + ex.GetType().Name + ": " + ex.Message);
@@ -749,11 +949,13 @@ namespace BetterKingdom.Collectors
                     bakeryCount++;
                 }
                 _bakeryLine = bakeryCount == 0 ? null : "Bakery " + N(stock) + "/" + N(capacity);
-                if (bakeryCount > 0) _toolCompactLineTwo += " · " + _bakeryLine;
+                _bakeryEconomyLine = bakeryCount == 0 ? null : _bakeryLine + " · En route " +
+                    (_hasLatestPopulation ? N(_latestPopulation.BeggarsEnRoute) : "--");
             }
             catch (Exception ex)
             {
                 _bakeryLine = null;
+                _bakeryEconomyLine = null;
                 ReportWarning("VillageHUD native Bakery stock read failed: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
@@ -919,6 +1121,7 @@ namespace BetterKingdom.Collectors
                 Il2CppReferenceArray<UnityEngine.Object> farmhouses = _farmhouses;
                 if (farmhouses == null) throw new InvalidOperationException("farm cache is unavailable");
                 int farms = 0, spots = 0;
+                _farmerTargetCount = -1;
                 for (int i = 0; i < farmhouses.Length; i++)
                 {
                     Farmhouse farmhouse = farmhouses[i] == null ? null : farmhouses[i].TryCast<Farmhouse>();
@@ -929,11 +1132,15 @@ namespace BetterKingdom.Collectors
                     { _farmLine = "Plots -- · Farms --"; return; }
                     spots += farmhouse.farmlands.Count;
                 }
+                _farmerTargetCount = spots;
                 _farmLine = "Plots " + N(spots) + " · Farms " + N(farms);
+                UpdatePopulationSummary();
             }
             catch (Exception ex)
             {
+                _farmerTargetCount = -1;
                 _farmLine = "Plots -- · Farms --";
+                UpdatePopulationSummary();
                 ReportWarning("VillageHUD farm read failed: " + ex.GetType().Name);
             }
         }
@@ -972,6 +1179,13 @@ namespace BetterKingdom.Collectors
             _textInputSnapshot[i++] = _wallIntegrityLine;
             _textInputSnapshot[i++] = _wallLossLine;
             _textInputSnapshot[i++] = _bankLine;
+            _textInputSnapshot[i++] = _populationSummaryLine;
+            _textInputSnapshot[i++] = _escortLine;
+            _textInputSnapshot[i++] = _walletLine;
+            _textInputSnapshot[i++] = _gemsLine;
+            _textInputSnapshot[i++] = _recruitmentLine;
+            _textInputSnapshot[i++] = _bakeryEconomyLine;
+            _textInputSnapshot[i++] = _automationLine;
             bool changed = VillageHudTextRules.SnapshotChanged(_textInputSnapshot,
                 _previousTextInputSnapshot, _hasTextInputSnapshot, detailedMode, _lastDetailedMode);
             if (!changed) return false;
@@ -987,31 +1201,24 @@ namespace BetterKingdom.Collectors
             string nextText;
             if (!detailedMode)
             {
-                string workerLine = VillageHudTextRules.CompactWorkerLine(
-                    _workerCountLine, _workerAvailabilityLine, _workerSideLine);
-                string archerLine = _archerLine + " · " + _archerSidesLine.Trim()
-                    .Replace("Free · Left ", "Free L ", StringComparison.Ordinal)
-                    .Replace(" · Right ", "/R ", StringComparison.Ordinal) +
-                    " · " + _archerKnightLine.Trim();
-                string knightsAndPikesLine = _knightLine + " · " + _pikeLine.Trim();
-                string worldLine = VillageHudTextRules.CompactWorldLine(_cliffSideLine);
-                bool smartPopulation = Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value;
-                nextText = VillageHudTextRules.BuildCompactText(
-                    smartPopulation
-                        ? _peasantsLine + (string.IsNullOrEmpty(_bakeryLine) ? "" : " · " + _bakeryLine)
-                        : _peasantsLine + " · " + _toolCompactLine,
-                    smartPopulation ? _toolCompactLine + " · " + _toolCompactLineTwo : _toolCompactLineTwo,
-                    workerLine,
-                    _farmerLine + " / " + _farmLine.Trim(),
-                    archerLine,
-                    knightsAndPikesLine,
-                    VillageHudTextRules.CompactWallLine(_wallIntegrityLine, _wallLossLine),
-                    worldLine);
+                string farmerTarget = _farmerCount < 0 || _farmerTargetCount < 0
+                    ? "Farmers --/--" : "Farmers " + N(_farmerCount) + "/" + N(_farmerTargetCount);
+                nextText = string.Join("\n", new[]
+                {
+                    _populationSummaryLine,
+                    _workerCountLine,
+                    farmerTarget,
+                    _archerLine,
+                    _escortLine,
+                    _knightLine,
+                    _peasantsLine
+                });
             }
             else
             {
                 var lines = new List<string>
                 {
+                    _populationSummaryLine,
                     _peasantsLine,
                     _toolLineOne,
                     _toolLineTwo
@@ -1024,6 +1231,7 @@ namespace BetterKingdom.Collectors
                 lines.Add(_archerLine);
                 lines.Add(_archerSidesLine);
                 lines.Add(_archerKnightLine);
+                lines.Add(_escortLine);
                 lines.Add(_knightLine + " · " + _pikeLine.Trim());
                 lines.Add(_wallIntegrityLine);
                 lines.Add(_wallLossLine);
@@ -1168,6 +1376,9 @@ namespace BetterKingdom.Collectors
 
         private static void ResetSnapshot()
         {
+            PixelTextRenderer.CleanupVillageTextures();
+            _preparedScreenWidth = -1;
+            _preparedScreenHeight = -1;
             _nextStatisticsRefresh = 0f;
             _nextCurrencyRefresh = 0f;
             _nextBankRefresh = 0f;
@@ -1176,13 +1387,25 @@ namespace BetterKingdom.Collectors
             _cliffSampleAttempts = 0;
             _nextCliffRetry = 0f;
             _text = null;
+            _kingdomTitleTexture = _kingdomBodyTexture = _economyTitleTexture = null;
+            _bankTexture = _walletTexture = _gemsTexture = _automationTexture = null;
+            _recruitmentTexture = _bakeryTexture = null;
+            _hasLatestPopulation = false;
+            _hasLatestArcherPopulation = false;
+            _farmerCount = _farmerTargetCount = -1;
             _lastArcherDiagnosticState = null;
             _lastPikeDiagnosticState = null;
             _lastCliffDiagnosticState = null;
             _bankLine = "Bank --";
             _currencyLine = "Coins -- · Gems --";
-            _peasantsLine = "Villagers --";
+            _walletLine = "Wallet --/--";
+            _gemsLine = "Gems --";
+            _recruitmentLine = "Recruitment UNKNOWN";
+            _bakeryEconomyLine = "Bakery --";
+            _populationSummaryLine = "Population --/--";
+            _peasantsLine = "Peasants --";
             _farmerLine = "Farmers --";
+            _escortLine = "Escorts --/--";
             _knightLine = "Knights --";
             _pikeLine = "Pikes --";
             _archerLine = "Archers --";

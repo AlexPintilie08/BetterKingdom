@@ -114,12 +114,15 @@ namespace BetterKingdom.Collectors
             CheckAdditionalContent = true,
             Converters = { new StrictLedgerValues() }
         };
+        // AutoBanker persistence runs on Unity's main thread. Reusing the serializer keeps
+        // Newtonsoft's contract cache warm without moving file or Unity work to a worker thread.
+        private static readonly JsonSerializer Serializer = JsonSerializer.Create(Settings);
 
         internal static string Serialize(AutoBankerLedger ledger)
         {
             using (var output = new StringWriter(CultureInfo.InvariantCulture))
             {
-                JsonSerializer.Create(Settings).Serialize(output, ledger);
+                Serializer.Serialize(output, ledger);
                 return output.ToString();
             }
         }
@@ -128,7 +131,7 @@ namespace BetterKingdom.Collectors
         {
             using (var input = new StringReader(json))
             using (var reader = new JsonTextReader(input))
-                return JsonSerializer.Create(Settings).Deserialize<AutoBankerLedger>(reader);
+                return Serializer.Deserialize<AutoBankerLedger>(reader);
         }
 
         private sealed class StrictLedgerValues : JsonConverter
@@ -228,6 +231,39 @@ namespace BetterKingdom.Collectors
             return true;
         }
 
+        internal bool TryPeekIslandDay(int islandIndex, int dayIndex, out AutoBankerIslandDayLedger entry,
+            out bool needsUpdate, out string error)
+        {
+            entry = null;
+            needsUpdate = false;
+            error = null;
+            if (islandIndex < 0 || dayIndex < 0 || IslandDays == null || IslandDays.Count > 32)
+            { error = "Invalid island/day or island ledger collection."; return false; }
+
+            for (int i = 0; i < IslandDays.Count; i++)
+            {
+                AutoBankerIslandDayLedger candidate = IslandDays[i];
+                if (candidate == null || !candidate.IsValid())
+                { error = "An island daily ledger entry is invalid."; return false; }
+                if (candidate.IslandIndex != islandIndex) continue;
+                if (entry != null)
+                { error = "Duplicate island daily ledger entries were found."; return false; }
+                entry = candidate;
+            }
+
+            if (entry == null)
+            {
+                if (IslandDays.Count >= 32)
+                { error = "Island daily ledger capacity was reached."; return false; }
+                needsUpdate = true;
+                return true;
+            }
+            if (dayIndex < entry.DayIndex)
+            { error = "Current island day moved backwards relative to the persisted daily ledger."; return false; }
+            needsUpdate = dayIndex > entry.DayIndex;
+            return true;
+        }
+
         internal bool TryRecordIslandSpend(int islandIndex, int dayIndex, int amount)
         {
             if (amount <= 0) return false;
@@ -254,12 +290,19 @@ namespace BetterKingdom.Collectors
             if (IslandDays == null) { error = "IslandDays is null."; return false; }
             if (IslandDays.Count > 32) { error = "IslandDays contains more than 32 entries."; return false; }
             if (PendingIslandIndex < -1) { error = "PendingIslandIndex is below -1."; return false; }
-            var islands = new HashSet<int>();
-            foreach (AutoBankerIslandDayLedger entry in IslandDays)
+            for (int i = 0; i < IslandDays.Count; i++)
             {
+                AutoBankerIslandDayLedger entry = IslandDays[i];
                 if (entry == null) { error = "IslandDays contains a null entry."; return false; }
                 if (!entry.TryValidate(out string entryError)) { error = "IslandDays entry is invalid: " + entryError; return false; }
-                if (!islands.Add(entry.IslandIndex)) { error = "IslandDays contains duplicate island " + entry.IslandIndex + "."; return false; }
+                // There can be at most 32 entries. An allocation-free comparison is cheaper
+                // than allocating a HashSet on every 0.5-second AutoBanker validation pass.
+                for (int j = 0; j < i; j++)
+                {
+                    AutoBankerIslandDayLedger previous = IslandDays[j];
+                    if (previous != null && previous.IslandIndex == entry.IslandIndex)
+                    { error = "IslandDays contains duplicate island " + entry.IslandIndex + "."; return false; }
+                }
             }
             if (PendingAmount == 0)
             {

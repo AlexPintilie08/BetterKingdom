@@ -52,6 +52,8 @@ namespace BetterKingdom.Collectors
         private string _batchStopReason;
         private static string _hudBlockingStatus;
         private static string _populationHudLine = "Population --/-- · Free -- · Gap -- · UNKNOWN";
+        private static string _populationHudSummaryLine = "Population --/--";
+        private static string _recruitmentHudStatus = "UNKNOWN";
         private static AutoBankerRuntime _activeRuntime;
         private bool _nativePurchaseTransactionActive;
         private int _lastBakeryShopInstanceId;
@@ -59,6 +61,8 @@ namespace BetterKingdom.Collectors
 
         internal static string HudBlockingStatus { get { return _hudBlockingStatus; } }
         internal static string PopulationHudLine { get { return _populationHudLine; } }
+        internal static string PopulationHudSummaryLine { get { return _populationHudSummaryLine; } }
+        internal static string RecruitmentHudStatus { get { return _recruitmentHudStatus; } }
         internal static bool IsNativePurchaseInProgress
         { get { return _activeRuntime != null && _activeRuntime._nativePurchaseTransactionActive; } }
         internal static bool HasUnresolvedPurchase
@@ -552,6 +556,8 @@ namespace BetterKingdom.Collectors
             {
                 _populationHudLine = "Population --/-- · Free " + (peasantsKnown ? eligiblePeasants.ToString() : "--") +
                     " · Gap -- · UNKNOWN";
+                _populationHudSummaryLine = "Population --/--";
+                _recruitmentHudStatus = "UNKNOWN";
                 SetSummary("PopulationTarget", "UNKNOWN (" +
                     (populationReason ?? _lastArcherSnapshotReason ?? "Archer/escort snapshot incomplete") + ")");
                 SetSummary("RecruitmentStatus", "UNKNOWN");
@@ -563,6 +569,8 @@ namespace BetterKingdom.Collectors
                 _populationHudLine = "Population " + population.Residents + "/" + requiredPopulation +
                     " · Free " + population.AvailablePeasants + " · Gap " + populationDeficit +
                     " · " + recruitmentStatus;
+                _populationHudSummaryLine = "Population " + population.Residents + "/" + requiredPopulation;
+                _recruitmentHudStatus = recruitmentStatus;
                 SetSummary("PopulationTarget", population.Residents + " / " + requiredPopulation +
                     "; FreePeasants=" + population.AvailablePeasants + "; Deficit=" + populationDeficit +
                     "; EscortArchers=" + (_lastArcherSnapshot.KnightAttached + _lastArcherSnapshot.AvailableKnightSlots));
@@ -823,10 +831,14 @@ namespace BetterKingdom.Collectors
                 return false;
             }
             AutoBankerIslandDayLedger islandLedger;
-            bool dailyLedgerUpdated;
             string islandLedgerError;
-            AutoBankerLedger updatedLedger = CloneLedger(_ledger);
-            if (!updatedLedger.TryGetIslandDay(island, day, out islandLedger, out dailyLedgerUpdated, out islandLedgerError))
+            if (!_ledger.TryPeekIslandDay(island, day, out islandLedger, out bool needsIslandUpdate, out islandLedgerError))
+            { Block("ISLAND_LEDGER_INVALID", islandLedgerError); return false; }
+            // The common 0.5-second planning path only reads this small island ledger. Clone
+            // and persist it only when a new island/day entry is actually needed.
+            AutoBankerLedger updatedLedger = needsIslandUpdate ? CloneLedger(_ledger) : _ledger;
+            bool dailyLedgerUpdated = needsIslandUpdate;
+            if (needsIslandUpdate && !updatedLedger.TryGetIslandDay(island, day, out islandLedger, out dailyLedgerUpdated, out islandLedgerError))
             {
                 Block("ISLAND_LEDGER_INVALID", islandLedgerError);
                 return false;
@@ -883,19 +895,10 @@ namespace BetterKingdom.Collectors
                 return false;
             }
 
-            Il2CppReferenceArray<UnityEngine.Object> objects;
-            try
+            if (!NativeShopRegistry.TryGetShops(PerformanceSubsystem.AutoBanker,
+                out System.Collections.Generic.List<PayableShop> shops, out string shopRegistryReason))
             {
-                objects = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
-            }
-            catch (Exception ex)
-            {
-                reason = FormatShopSelectionException("UnityEngine.Object", "FindObjectsByType(Il2CppType, FindObjectsSortMode)", 0, ex);
-                return false;
-            }
-            if (objects == null)
-            {
-                reason = "SHOP_SCAN_FAILED: component=PayableShop; method=FindObjectsByType; phase=shop-selection; Unity returned a null object collection";
+                reason = "SHOP_SCAN_FAILED: component=PayableShop; method=NativeShopRegistry.TryGetShops; phase=shop-selection; " + shopRegistryReason;
                 return false;
             }
 
@@ -908,7 +911,7 @@ namespace BetterKingdom.Collectors
             int firstBakeryCandidateId = 0;
             PayableShop nextBakeryCandidate = null;
             int nextBakeryCandidateId = 0;
-            for (int i = 0; i < objects.Length; i++)
+            for (int i = 0; i < shops.Count; i++)
             {
                 PayableShop shop = null;
                 int instanceId = 0;
@@ -916,9 +919,7 @@ namespace BetterKingdom.Collectors
                 string method = "TryCast<PayableShop>";
                 try
                 {
-                    UnityEngine.Object nativeObject = objects[i];
-                    if (nativeObject == null) continue;
-                    shop = nativeObject.TryCast<PayableShop>();
+                    shop = shops[i];
                     if (shop == null) continue;
                     instanceId = SafeInstanceId(shop); // Negative Unity instance IDs are valid identities.
                     GameObject owner = shop.gameObject;
@@ -1127,11 +1128,12 @@ namespace BetterKingdom.Collectors
                 Scene activeScene = SceneManager.GetActiveScene();
                 if (!activeScene.IsValid() || !activeScene.isLoaded)
                 { reason = "active playable scene is unavailable"; return false; }
-                var shops = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
-                if (shops == null) { reason = "Unity returned no PayableShop collection"; return false; }
-                for (int i = 0; i < shops.Length; i++)
+                if (!NativeShopRegistry.TryGetShops(PerformanceSubsystem.AutoBanker,
+                    out System.Collections.Generic.List<PayableShop> shops, out string registryReason))
+                { reason = "native PayableShop registry unavailable: " + registryReason; return false; }
+                for (int i = 0; i < shops.Count; i++)
                 {
-                    PayableShop shop = shops[i] == null ? null : shops[i].TryCast<PayableShop>();
+                    PayableShop shop = shops[i];
                     if (shop == null || shop.gameObject == null ||
                         !shop.isActiveAndEnabled || !shop.gameObject.activeInHierarchy) continue;
                     Scene scene = shop.gameObject.scene;

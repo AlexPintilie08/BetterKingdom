@@ -31,6 +31,8 @@ namespace BetterKingdom.Collectors
         private static float _cachedAt = -1f;
         private static bool _cacheValid;
         private static string _lastRecruitmentGateIssue;
+        private static int _assignmentBatchBakerId;
+        private static int _assignmentBatchRemaining;
 
         internal static string LastRecruitmentGateIssue { get { return _lastRecruitmentGateIssue; } }
 
@@ -173,6 +175,58 @@ namespace BetterKingdom.Collectors
             _cachedAt = -1f;
         }
 
+        internal static int BeginParallelBakeryAssignment(Baker baker, int maximumAssignments)
+        {
+            _assignmentBatchBakerId = 0;
+            _assignmentBatchRemaining = 0;
+            if (baker == null || maximumAssignments <= 0 || Plugin.AutoRecruitment == null || !Plugin.AutoRecruitment.Value)
+                return 0;
+
+            int allowed = maximumAssignments;
+            if (Plugin.SmartRecruitmentEnabled != null && Plugin.SmartRecruitmentEnabled.Value)
+            {
+                if (!Managers.InstExists || Managers.Inst == null || Managers.Inst.kingdom == null ||
+                    !TryGetCurrentPopulationTarget(Managers.Inst.kingdom, out SmartPopulationSnapshot population,
+                        out _, out int deficit, out string reason))
+                {
+                    _lastRecruitmentGateIssue = "native population target unavailable for parallel Bakery assignment";
+                    return 0;
+                }
+                int initiated = Math.Max(0, population.BeggarsEnRoute) + Math.Max(0, population.BeggarsEating);
+                allowed = Math.Min(allowed, Math.Max(0, deficit - initiated));
+                if (allowed == 0)
+                {
+                    _lastRecruitmentGateIssue = "population target covered; parallel Bakery reservations=" + initiated +
+                        "; deficit=" + deficit;
+                    return 0;
+                }
+            }
+
+            try { _assignmentBatchBakerId = baker.GetInstanceID(); }
+            catch { _assignmentBatchBakerId = 0; }
+            if (_assignmentBatchBakerId == 0) return 0;
+            _assignmentBatchRemaining = allowed;
+            _lastRecruitmentGateIssue = null;
+            return allowed;
+        }
+
+        internal static void CompleteParallelBakeryAssignment(Beggar beggar, Baker baker)
+        {
+            if (_assignmentBatchRemaining <= 0 || baker == null || beggar == null) return;
+            try
+            {
+                if (baker.GetInstanceID() == _assignmentBatchBakerId && beggar.hasFoundBaker)
+                    _assignmentBatchRemaining--;
+            }
+            catch { }
+        }
+
+        internal static void EndParallelBakeryAssignment()
+        {
+            _assignmentBatchBakerId = 0;
+            _assignmentBatchRemaining = 0;
+        }
+
         internal static bool TryGetCurrentPopulationTarget(Kingdom kingdom, out SmartPopulationSnapshot population,
             out int requiredPopulation, out int deficit, out string reason)
         {
@@ -286,6 +340,13 @@ namespace BetterKingdom.Collectors
                 }
                 if (Plugin.SmartRecruitmentEnabled == null || !Plugin.SmartRecruitmentEnabled.Value)
                 { _lastRecruitmentGateIssue = null; return true; }
+                if (_assignmentBatchRemaining > 0 && _assignmentBatchBakerId != 0 &&
+                    _assignmentBatchBakerId == baker.GetInstanceID())
+                {
+                    bool available = !beggar.hasFoundBaker && !beggar.ShouldPlayerControl();
+                    _lastRecruitmentGateIssue = available ? null : "beggar is already assigned or player-controlled";
+                    return available;
+                }
                 if (Managers.Inst == null || Managers.Inst.kingdom == null)
                 { _lastRecruitmentGateIssue = "native Kingdom is unavailable"; return false; }
 

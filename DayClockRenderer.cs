@@ -13,6 +13,12 @@ namespace BetterKingdom.Collectors
         private static float _nextNativeCheck;
         private static float _nextLegacyCheck;
         private static string _text;
+        private static string _renderText;
+        private static string _lastFastTimeLabel;
+        private static string _lastClockText;
+        private static Rect _drawBounds;
+        private static int _lastScreenWidth = -1;
+        private static int _lastScreenHeight = -1;
         private static int _island = -1;
         private static int _kingdomId;
         private static bool _ready;
@@ -59,6 +65,7 @@ namespace BetterKingdom.Collectors
                 if (player == null) { Hide(); return; }
 
                 _ready = true;
+                UpdateRenderBounds();
                 int kingdomId = kingdom.GetInstanceID();
                 int island = game.currentLand;
                 if (_island != island || _kingdomId != kingdomId)
@@ -68,14 +75,19 @@ namespace BetterKingdom.Collectors
                     _nextSample = 0f;
                     _text = null;
                 }
-                if (Time.unscaledTime < _nextSample) return;
-                _nextSample = Time.unscaledTime + RefreshSeconds;
-
-                string formatted;
-                if (!DayClockRules.TryFormat(director.CurrentDayForSpawning, director.currentTime,
-                    director.CurrentSeason.ToString(), director.CurrentSeasonDay, out formatted))
-                { _text = null; return; }
-                _text = formatted;
+                if (Time.unscaledTime >= _nextSample)
+                {
+                    _nextSample = Time.unscaledTime + RefreshSeconds;
+                    string formatted;
+                    if (!DayClockRules.TryFormat(director.CurrentDayForSpawning, director.currentTime,
+                        director.CurrentSeason.ToString(), director.CurrentSeasonDay, out formatted))
+                        _text = null;
+                    else _text = formatted;
+                }
+                UpdateRenderText();
+                if (_renderText != null)
+                    PixelTextRenderer.PrepareDayClockBlock(_renderText, FontSize, _drawBounds);
+                else PixelTextRenderer.CleanupDayClockTextures();
             }
             catch (Exception ex)
             {
@@ -99,9 +111,7 @@ namespace BetterKingdom.Collectors
             {
             try
             {
-                HudPanelBounds bounds = HudLayoutRules.DayClock(Screen.width, Screen.height);
-                PixelTextRenderer.DrawDayClockBlock(WithFastTimeMultiplier(_text), FontSize,
-                    new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+                PixelTextRenderer.DrawDayClockBlock();
             }
             catch (Exception ex)
             {
@@ -120,6 +130,11 @@ namespace BetterKingdom.Collectors
             _nextNativeCheck = 0f;
             _nextLegacyCheck = 0f;
             _text = null;
+            _renderText = null;
+            _lastFastTimeLabel = null;
+            _lastClockText = null;
+            _drawBounds = default(Rect);
+            _lastScreenWidth = _lastScreenHeight = -1;
             _island = -1;
             _kingdomId = 0;
             _ready = false;
@@ -129,8 +144,14 @@ namespace BetterKingdom.Collectors
 
         private static void Hide()
         {
+            PixelTextRenderer.CleanupDayClockTextures();
             _ready = false;
             _text = null;
+            _renderText = null;
+            _lastFastTimeLabel = null;
+            _lastClockText = null;
+            _drawBounds = default(Rect);
+            _lastScreenWidth = _lastScreenHeight = -1;
             _island = -1;
             _kingdomId = 0;
         }
@@ -142,6 +163,25 @@ namespace BetterKingdom.Collectors
             if (newline < 0) return clockText + "  " + FastTimeController.MultiplierLabel;
             return clockText.Substring(0, newline + 1) + clockText.Substring(newline + 1) +
                 "  " + FastTimeController.MultiplierLabel;
+        }
+
+        private static void UpdateRenderText()
+        {
+            string multiplier = FastTimeController.MultiplierLabel;
+            if (string.Equals(_text, _lastClockText, StringComparison.Ordinal) &&
+                string.Equals(multiplier, _lastFastTimeLabel, StringComparison.Ordinal)) return;
+            _lastFastTimeLabel = multiplier;
+            _lastClockText = _text;
+            _renderText = WithFastTimeMultiplier(_text);
+        }
+
+        private static void UpdateRenderBounds()
+        {
+            if (_lastScreenWidth == Screen.width && _lastScreenHeight == Screen.height && _drawBounds.width > 0f) return;
+            HudPanelBounds bounds = HudLayoutRules.DayClock(Screen.width, Screen.height);
+            _drawBounds = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            _lastScreenWidth = Screen.width;
+            _lastScreenHeight = Screen.height;
         }
     }
 }

@@ -1,4 +1,4 @@
-# Better Kingdom 2.3.0-alpha.1 architecture
+# Better Kingdom 2.3.1-alpha.1 architecture
 
 ## Runtime structure
 
@@ -50,12 +50,12 @@ The existing Larger Camps, Better Knights, Compact Archer Defense, Worker Distri
 
 The Windows/IL2CPP build remains on its original target. The `macos-port` conditional build uses BepInEx 5.4.23.6, targets `netstandard2.1`, and references the local game's Mono assemblies. `BepInExMonoCompatibility.cs` maps the shared plugin lifecycle and generated-member access to Mono. `UnityObjectScanCache` uses the corresponding Mono generic Unity API while the Windows build keeps the IL2CPP type-based overload.
 
-The local target's `BuildInfo`/Player.log identify Kingdom Two Crowns 2.5.2 revision 25953, Steam build 27257709, Unity 6000.3.8f1, Mono on Apple Silicon. The app bundle's `Info.plist` still says 2.5.1; the originally requested Steam build 27203942 is not installed. The macOS ledger serializer references the game's Newtonsoft.Json. Both build targets use the same sidecar schema and verify persistence before issuing payment.
+Steam updated the local game during this work: the installed bundle now reports Kingdom Two Crowns 2.5.3, Steam build 27314101, Unity 6000.3.8f1, Mono on Apple Silicon. The Mac executable is universal with x86_64 and arm64 slices; Better Kingdom was compiled against the local Mono assemblies. The previously installed 2.5.2/build 27257709 and originally requested 2.5.1/build 27203942 are no longer installed. The macOS ledger serializer references the game's Newtonsoft.Json. Both build targets use the same sidecar schema and verify persistence before issuing payment.
 
 ## Configuration and validation limits
 
 AutoBanker planning and purchases, AutoDeposit, and wallet capacity retain separate configuration gates. AutoBanker itself and automatic purchases default off; the default reserve is 200; Builder target defaults to 100. `SmartRecruitmentEnabled` defaults true, `ReservePeasants` defaults to 0, and `AutoRecruitment` defaults true. Smart Archer target selection defaults off, the performance profiler defaults off, and Worker job dispatch remains independently gated. Collector systems and the separate Knight formation planner remain out of the assembly.
 
-The 2.3.0-alpha.1 macOS Release build is recorded in [MACOS_PORT.md](MACOS_PORT.md). No game launch, automated tests or gameplay verification was performed for this update. Bakery price initialization, time-scale behavior, HUD layout, P key ownership and active runtime Harmony hooks require manual validation.
+The 2.3.1-alpha.1 macOS Release build is recorded in [MACOS_PORT.md](MACOS_PORT.md). This build has no automated test, harness, smoke-test, or gameplay run by request. Harmony patch activation, parallel NPC movement, HUD placement, and live banking behavior still require manual validation. The installed Steam copy advanced to 2.5.3/build 27314101 during the work; the current local Mono assemblies were used for compilation, while the requested 2.5.2 build is no longer present for an in-place comparison.
 
 The preserved v1.9.63 baseline output is separate from the alpha build. Its historical runtime log is not evidence that the new macOS build works.

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.3.1-alpha.1 — 2026-12-11
+
+### Performance and gameplay changes
+
+- Fixed the HUD cache collision: Currency, Bank, Gems, Automation, Recruitment, Bakery, and each section title have distinct text/texture cache entries. Unchanged text reuses the texture; same-size updates reuse the texture and pixel buffer. Text wrapping, line layout, panel/style creation, and integrated clock text/layout preparation happen in the runtime tick, not in `OnGUI`. Scene cleanup destroys scene-specific text and panel textures; unload clears every texture.
+- Reorganized the HUD into KINGDOM (top-left), ECONOMY (bottom-left), and the native day/time/season clock with the Fast Time label (bottom-right). The compact kingdom list is seven rows; detailed tool, worker-side, job, wall and cliff information remains in DetailedMode. Text and panel placement scales at 1.2× before the configured HUD scale; saved config values are unchanged.
+- Added parallel native Bakery assignments. The native `Baker.CallBeggars` coroutine assigned one Beggar after each 20-second wait. Better Kingdom now polls at 0.5 seconds and reserves multiple eligible Beggars in the same pass, bounded by `min(Baker.maxBeggars, PayableShop.GetItemCount()) - Baker._beggars.Count` and the shared Smart Recruitment deficit. It uses `Beggar.ComeToBaker`, `Baker.AddBeggar`, native Beggar movement, native bread bookkeeping and consumption. It does not create NPCs or bread or alter native capacity/price.
+- Replaced the one-second global NPC Wallet scan with a deduplicated event queue from `Wallet.SetCurrency` and `Wallet.FastSetCurrency`, a per-wallet profession cache, 16-wallet-per-frame queue draining, and a 15-second full reconciliation. Cache invalidation runs on Wallet enable/disable and Character promote/demote. Banker identity remains cached by the resolver, while `_stashedCoins` is reread immediately before each transfer; exact coin/non-coin reconciliation and rollback are unchanged.
+- Added an event-fed registry for stable `PayableShop` references with an eight-second repair scan. AutoBanker still validates active scene, native bindings, construction, shop occupancy, live prices and stock at selection; transaction preflight and payment continue using fresh data. Existing round-robin professions, 0.5-second planning cadence, 0.05-second confirmed-transaction cooldown, reservation-before-pay and reconciliation-after-pay remain.
+- Avoided cloning the entire in-memory campaign ledger on every unchanged 0.5-second plan evaluation; clone/save occurs only when an island/day entry needs to change. Reused the single-threaded Newtonsoft serializer. Pending reservation, completed purchase and rollback writes remain synchronous and durable.
+- Extended the existing opt-in profiler with HUD texture regeneration, NPC wallets processed and Bakery assignment/en-route/reservation counters. Collection remains disabled by default; existing AutoBanker and persistence scopes provide planning and I/O timing.
+
+### Static audit limits
+
+- Local ILSpy decompilation of the currently installed game confirms `Baker.CallBeggars` still polls with native `callBeggarInterval=20`, assigns one Beggar, and gates assignments by `maxBeggars` and current shop item count. `Baker._beggars` maps reservations to native breads; `Beggar.ComeToBaker` starts native movement, `Baker.TryEatBread` consumes one bread and updates reservations, and no native one-walker-at-a-time service mutex was found. Multiple Bakery assignments remain bounded by each Bakery's own native bread stock and the shared population deficit.
+- Builder threat-time/retreat estimation remains PARTIAL: native data does not expose a reliable per-work duration and wave-arrival/retreat estimate suitable for suppressing assignments without changing native job semantics. The existing worker planner remains unchanged.
+- Archer health and current target claims exist, but reliable in-flight arrow damage/impact time is not exposed as a stable group-level reservation. Damage-based overkill distribution remains PARTIAL; native shooting is unchanged.
+- Cross-frame reuse is limited to event-invalidated stable shop references and wallet role entries. General Unity object snapshots remain frame-scoped because spawn/despawn and profession changes cannot be globally invalidated safely; defensive payment and stock checks are always fresh.
+
+### Build and verification
+
+- Built Release macOS against the currently installed Kingdom Two Crowns 2.5.3 / Steam build 27314101, Unity 6000.3.8f1, Mono, Apple Silicon. Static local decompilation confirms the Harmony targets used by parallel Bakery (`Baker.CallBeggars`), wallet invalidation (`Wallet.OnEnable`/`OnDisable`) and role invalidation (`Character.Promote`/`Demote`) exist in this build. This static check does not prove runtime Harmony activation.
+- No game launch, tests, harness, smoke tests, saves or Unity asset changes were performed. HUD layout, multi-Bakery travel/serving behavior, event-driven banking and live module initialization require manual gameplay validation.
+
 ## 2.3.0-alpha.1 — 2026-12-11
 
 ### Added

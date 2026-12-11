@@ -29,6 +29,8 @@ namespace BetterKingdom.Collectors
         ArcherShouldGoToWall,
         ArcherShouldShoot,
         Persistence,
+        NpcBanking,
+        BakeryRecruitment,
         Count
     }
 
@@ -62,7 +64,8 @@ namespace BetterKingdom.Collectors
             "SmartArchers", "SmartWorkersGeo", "SmartWorkersDispatch", "EnhancedStatues", "AutoBanker",
             "VillageHUDSampling", "VillageHUDRendering", "WallIntegrity", "DayClock", "RuntimeDriver",
             "ArmyHooks", "BankResolver", "ArcherDepthAssignment", "ArcherPlanner", "ArcherGeometry",
-            "ArcherWallTarget", "ArcherMoverHooks", "ArcherShouldGoToWall", "ArcherShouldShoot", "Persistence"
+            "ArcherWallTarget", "ArcherMoverHooks", "ArcherShouldGoToWall", "ArcherShouldShoot", "Persistence",
+            "NpcBanking", "BakeryRecruitment"
         };
         private static readonly FrameSpikeThreshold[] SpikeBands =
         {
@@ -93,6 +96,11 @@ namespace BetterKingdom.Collectors
         private static long _scanCacheHits;
         private static long _scanCacheMisses;
         private static long _economicTransactions;
+        private static long _hudTextureRegenerations;
+        private static long _npcWalletsProcessed;
+        private static long _bakeryAssignments;
+        private static int _bakeryBeggarsEnRoute;
+        private static int _bakeryReservations;
         private static int _currentNpcCount = -1;
         private static int _gc0AtReportStart;
         private static int _gc1AtReportStart;
@@ -253,6 +261,26 @@ namespace BetterKingdom.Collectors
         internal static void RecordEconomicTransaction()
         {
             if (_active) _economicTransactions++;
+        }
+
+        internal static void RecordHudTextureRegeneration()
+        {
+            if (_active) _hudTextureRegenerations++;
+        }
+
+        internal static bool IsActive { get { return _active; } }
+
+        internal static void RecordNpcWalletProcessed()
+        {
+            if (_active) _npcWalletsProcessed++;
+        }
+
+        internal static void RecordBakeryPipeline(int assignments, int beggarsEnRoute, int reservations)
+        {
+            if (!_active) return;
+            if (assignments > 0) _bakeryAssignments += assignments;
+            _bakeryBeggarsEnRoute = Math.Max(0, beggarsEnRoute);
+            _bakeryReservations = Math.Max(0, reservations);
         }
 
         internal static void RecordNpcCount(int count)
@@ -487,6 +515,11 @@ namespace BetterKingdom.Collectors
             _scanCacheHits = 0L;
             _scanCacheMisses = 0L;
             _economicTransactions = 0L;
+            _hudTextureRegenerations = 0L;
+            _npcWalletsProcessed = 0L;
+            _bakeryAssignments = 0L;
+            _bakeryBeggarsEnRoute = 0;
+            _bakeryReservations = 0;
             _currentNpcCount = -1;
             Array.Clear(Calls, 0, Calls.Length);
             Array.Clear(TotalTicks, 0, TotalTicks.Length);
@@ -590,7 +623,12 @@ namespace BetterKingdom.Collectors
                     .Append(_scanCacheMisses.ToString(CultureInfo.InvariantCulture)).Append('/')
                     .Append(cacheHitRate.ToString("P1", CultureInfo.InvariantCulture));
                 line.Append("; NPCs=").Append(_currentNpcCount < 0 ? "unavailable" : _currentNpcCount.ToString(CultureInfo.InvariantCulture))
-                    .Append("; confirmed economic transactions=").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture));
+                    .Append("; confirmed economic transactions=").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture))
+                    .Append("; HUD texture regenerations=").Append(_hudTextureRegenerations.ToString(CultureInfo.InvariantCulture))
+                    .Append("; NPC wallets processed=").Append(_npcWalletsProcessed.ToString(CultureInfo.InvariantCulture))
+                    .Append("; Bakery assignments=").Append(_bakeryAssignments.ToString(CultureInfo.InvariantCulture))
+                    .Append("; Bakery en-route/reservations=").Append(_bakeryBeggarsEnRoute.ToString(CultureInfo.InvariantCulture))
+                    .Append('/').Append(_bakeryReservations.ToString(CultureInfo.InvariantCulture));
                 line.Append("; FastTime=").Append(FastTimeController.MultiplierLabel)
                     .Append("; Unity timeScale=").Append(Time.timeScale.ToString("F2", CultureInfo.InvariantCulture));
 
@@ -669,7 +707,12 @@ namespace BetterKingdom.Collectors
             text.Append("\nScene scans ").Append((_scanCacheMisses / ReportIntervalSeconds).ToString("F2", CultureInfo.InvariantCulture))
                 .Append("/s · frame-cache hit ").Append(cacheOperations == 0 ? "--" : cacheHitRate.ToString("P0", CultureInfo.InvariantCulture));
             text.Append("\nNPCs ").Append(_currentNpcCount < 0 ? "--" : _currentNpcCount.ToString(CultureInfo.InvariantCulture))
-                .Append(" · confirmed transactions ").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture)).Append("/15s");
+                .Append(" · transactions ").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture))
+                .Append(" · wallets ").Append(_npcWalletsProcessed.ToString(CultureInfo.InvariantCulture))
+                .Append(" · HUD textures ").Append(_hudTextureRegenerations.ToString(CultureInfo.InvariantCulture))
+                .Append(" · Bakery assign/en-route/reserved ").Append(_bakeryAssignments.ToString(CultureInfo.InvariantCulture))
+                .Append('/').Append(_bakeryBeggarsEnRoute.ToString(CultureInfo.InvariantCulture))
+                .Append('/').Append(_bakeryReservations.ToString(CultureInfo.InvariantCulture));
             text.Append("\nBetter Kingdom measured CPU ").Append(ToMilliseconds(_nonOverlappingTicks).ToString("F2", CultureInfo.InvariantCulture))
                 .Append(" ms · native frame remainder is not assigned");
             text.Append("\nSimulation · Fast Time ").Append(FastTimeController.MultiplierLabel)

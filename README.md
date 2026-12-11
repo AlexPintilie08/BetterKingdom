@@ -1,6 +1,6 @@
-# Better Kingdom 2.3.0-alpha.1
+# Better Kingdom 2.3.1-alpha.1
 
-This alpha continues the v1.9.63 source baseline on `macos-port`. BepInEx metadata uses the valid numeric version `2.3.0`; the package label is `2.3.0-alpha.1`. Steam's local manifest identifies build `27257709`; the installed game's `BuildInfo` and Player.log identify version 2.5.2, revision `25953` (the app bundle's `Info.plist` still says 2.5.1, and the requested baseline build was `27203942`). Unity is `6000.3.8f1`, Mono on Apple Silicon. See [MACOS_PORT.md](MACOS_PORT.md) for the current build and validation state.
+This alpha continues the v1.9.63 source baseline on `macos-port`. BepInEx metadata uses the valid numeric version `2.3.1`; the package label is `2.3.1-alpha.1`. During this update Steam advanced the local install to build `27314101`, and the app bundle now reports 2.5.3; the prior 2.5.2 build is no longer installed. The Release artifact was compiled against the current local Mono assemblies on Apple Silicon. See [MACOS_PORT.md](MACOS_PORT.md) for the exact build and validation state.
 
 Standalone BepInEx plugin for Kingdom Two Crowns. The Windows build targets BepInEx 6 IL2CPP and .NET 6; the experimental macOS alpha targets BepInEx 5 Mono and .NET Standard 2.1. Both use Harmony and have no compile-time dependency on another mod's DLL.
 
@@ -28,7 +28,7 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | Economy audio | Currency transfers do not call native pickup/drop/payment audio. AutoBuy uses native `PayableShop.Pay()` and its `OnBuy` animator but bypasses `Payable.PerformPay()` / `soundOnPay`. No audio suppression is installed without a demonstrated repeated source; animation-embedded events and live `AudioSource` count still need in-game inspection. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
 | Collector system | Collector AI, shop, bag, economy, NPC, graphics and persistence files remain in the source tree, but are excluded from the main project's explicit Compile list. The integrated shop and standalone prototype are not active features of this DLL. Collector recruitment, purchases, collection and Banker deposits are not provided by v1.9.63. |
-| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The 2.3.0-alpha.1 Release DLL compiles against the local game and is installed with a persistent backup and restore script. This update was not launched or tested in gameplay. |
+| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The 2.3.1-alpha.1 Release DLL compiles against the local game and is installed with a persistent backup and restore script. This update was not launched or tested in gameplay. |
 
 ## 2.3 configuration additions
 

@@ -8,64 +8,74 @@ namespace BetterKingdom.Collectors
     {
         private static readonly Color32 Ink = new Color32(235, 216, 169, 255);
         private static readonly Color32 Shadow = new Color32(24, 20, 17, 225);
-        private static Texture2D _villageTexture;
-        private static Texture2D _bankTexture;
-        private static Texture2D _currencyTexture;
+        private sealed class TextTextureCache
+        {
+            internal Texture2D Texture;
+            internal string Text;
+            internal int Scale;
+            internal int Width;
+        }
+
+        private static readonly TextTextureCache Village = new TextTextureCache();
+        private static readonly TextTextureCache Bank = new TextTextureCache();
+        private static readonly TextTextureCache Currency = new TextTextureCache();
+        private static readonly TextTextureCache Gems = new TextTextureCache();
+        private static readonly TextTextureCache Automation = new TextTextureCache();
+        private static readonly TextTextureCache Recruitment = new TextTextureCache();
+        private static readonly TextTextureCache Bakery = new TextTextureCache();
+        private static readonly TextTextureCache KingdomTitle = new TextTextureCache();
+        private static readonly TextTextureCache EconomyTitle = new TextTextureCache();
         private static Texture2D _panelPixel;
+        private static Color32[] _pixelBuffer;
         private static readonly Texture2D[] DayClockTextures = new Texture2D[3];
-        private static string _villageText;
-        private static string _bankText;
-        private static string _currencyText;
-        private static int _villageScale, _villageWidth;
-        private static int _bankScale, _bankWidth;
-        private static int _currencyScale, _currencyWidth;
         private static readonly string[] DayClockTexts = new string[3];
         private static readonly int[] DayClockScales = new int[3];
         private static readonly int[] DayClockWidths = new int[3];
         private static readonly int[] DayClockAlignments = new int[3];
+        private static Rect _dayClockBlockDestination;
+        private static float _preparedOpacity = 0.9f;
         private static readonly HashSet<string> ReportedFailures = new HashSet<string>(StringComparer.Ordinal);
         private static GUIStyle _textureStyle;
 
         internal static Texture2D VillageTexture(string text, int fontSize, int maximumWidth = HudLayoutRules.VillageHudWidth)
         {
-            int scale = HudLayoutRules.PixelScale(fontSize);
-            int width = Math.Max(1, maximumWidth);
-            if (_villageTexture == null || !Matches(_villageText, _villageScale, _villageWidth, text, scale, width))
-            {
-                _villageTexture = ReplaceTexture(_villageTexture, text, scale, width, "VillageHUD font");
-                _villageText = text;
-                _villageScale = scale;
-                _villageWidth = width;
-            }
-            return _villageTexture;
+            return GetTexture(Village, text, HudLayoutRules.PixelScale(fontSize), maximumWidth, "VillageHUD font");
         }
 
         internal static Texture2D BankTexture(string text, int fontSize, int maximumWidth)
         {
-            int scale = HudLayoutRules.PixelScale(fontSize);
-            int width = Math.Max(1, maximumWidth);
-            if (_bankTexture == null || !Matches(_bankText, _bankScale, _bankWidth, text, scale, width))
-            {
-                _bankTexture = ReplaceTexture(_bankTexture, text, scale, width, "VillageHUD bank line");
-                _bankText = text;
-                _bankScale = scale;
-                _bankWidth = width;
-            }
-            return _bankTexture;
+            return GetTexture(Bank, text, HudLayoutRules.PixelScale(fontSize), maximumWidth, "VillageHUD bank line");
         }
 
         internal static Texture2D CurrencyTexture(string text, int fontSize, int maximumWidth)
         {
-            int scale = HudLayoutRules.CurrencyPixelScale(fontSize);
-            int width = Math.Max(1, maximumWidth);
-            if (_currencyTexture == null || !Matches(_currencyText, _currencyScale, _currencyWidth, text, scale, width))
-            {
-                _currencyTexture = ReplaceTexture(_currencyTexture, text, scale, width, "VillageHUD currency line");
-                _currencyText = text;
-                _currencyScale = scale;
-                _currencyWidth = width;
-            }
-            return _currencyTexture;
+            return GetTexture(Currency, text, HudLayoutRules.CurrencyPixelScale(fontSize), maximumWidth, "VillageHUD currency line");
+        }
+
+        internal static Texture2D GemsTexture(string text, int fontSize, int maximumWidth)
+        {
+            return GetTexture(Gems, text, HudLayoutRules.CurrencyPixelScale(fontSize), maximumWidth, "VillageHUD gems line");
+        }
+
+        internal static Texture2D AutomationTexture(string text, int fontSize, int maximumWidth)
+        {
+            return GetTexture(Automation, text, HudLayoutRules.CurrencyPixelScale(fontSize), maximumWidth, "VillageHUD automation line");
+        }
+
+        internal static Texture2D RecruitmentTexture(string text, int fontSize, int maximumWidth)
+        {
+            return GetTexture(Recruitment, text, HudLayoutRules.CurrencyPixelScale(fontSize), maximumWidth, "VillageHUD recruitment line");
+        }
+
+        internal static Texture2D BakeryTexture(string text, int fontSize, int maximumWidth)
+        {
+            return GetTexture(Bakery, text, HudLayoutRules.CurrencyPixelScale(fontSize), maximumWidth, "VillageHUD Bakery line");
+        }
+
+        internal static Texture2D SectionTitleTexture(string text, int fontSize, int maximumWidth, bool economy)
+        {
+            return GetTexture(economy ? EconomyTitle : KingdomTitle, text,
+                HudLayoutRules.PixelScale(fontSize), maximumWidth, economy ? "VillageHUD economy title" : "VillageHUD kingdom title");
         }
 
         internal static void DrawDayClockLabel(int cacheSlot, Rect labelRect, string text, GUIStyle style)
@@ -79,8 +89,9 @@ namespace BetterKingdom.Collectors
                 int width = (int)labelRect.width;
                 if (DayClockTextures[cacheSlot] == null || !MatchesDayClock(cacheSlot, text, scale, width, (int)alignment))
                 {
-                    DayClockTextures[cacheSlot] = ReplaceTexture(DayClockTextures[cacheSlot], text, scale,
-                        width, "DayClock label " + cacheSlot);
+                    if (!TryReplaceTexture(DayClockTextures[cacheSlot], text, scale,
+                        width, "DayClock label " + cacheSlot, out Texture2D updated)) return;
+                    DayClockTextures[cacheSlot] = updated;
                     RememberDayClock(cacheSlot, text, scale, width, (int)alignment);
                 }
                 Texture2D texture = DayClockTextures[cacheSlot];
@@ -92,31 +103,44 @@ namespace BetterKingdom.Collectors
                     horizontal == 2 ? labelRect.width - texture.width : 0f);
                 float y = labelRect.y + (vertical == 1 ? (labelRect.height - texture.height) * 0.5f :
                     vertical == 2 ? labelRect.height - texture.height : 0f);
-                DrawTexture(new Rect(x, y, texture.width, texture.height), texture);
+                DrawTexture(new Rect(x, y, texture.width, texture.height), texture, Color.white);
             }
             catch (Exception ex) { ReportFailure("DayClock label " + cacheSlot, "pixel text draw skipped", ex); }
         }
 
-        internal static void DrawDayClockBlock(string text, int fontSize, Rect bounds)
+        internal static void DrawDayClockBlock()
         {
             try
             {
+                const int cacheSlot = 0;
+                Texture2D texture = DayClockTextures[cacheSlot];
+                if (texture == null) return;
+                DrawTexture(_dayClockBlockDestination, texture, Color.white);
+            }
+            catch (Exception ex) { ReportFailure("integrated DayClock", "pixel text draw skipped", ex); }
+        }
+
+        internal static void PrepareDayClockBlock(string text, int fontSize, Rect bounds)
+        {
+            try
+            {
+                PrepareTextureStyle();
                 const int cacheSlot = 0;
                 int scale = HudLayoutRules.PixelScale(fontSize);
                 int maximumWidth = Math.Max(1, (int)bounds.width);
                 if (DayClockTextures[cacheSlot] == null || !MatchesDayClock(cacheSlot, text, scale, maximumWidth, -1))
                 {
-                    DayClockTextures[cacheSlot] = ReplaceTexture(DayClockTextures[cacheSlot], text, scale,
-                        maximumWidth, "integrated DayClock");
+                    if (!TryReplaceTexture(DayClockTextures[cacheSlot], text, scale,
+                        maximumWidth, "integrated DayClock", out Texture2D updated)) return;
+                    DayClockTextures[cacheSlot] = updated;
                     RememberDayClock(cacheSlot, text, scale, maximumWidth, -1);
                 }
                 Texture2D texture = DayClockTextures[cacheSlot];
-                if (texture == null) return;
-                float x = bounds.x + bounds.width - texture.width;
-                float y = bounds.y + bounds.height - texture.height;
-                DrawTexture(new Rect(x, y, texture.width, texture.height), texture);
+                if (texture != null)
+                    _dayClockBlockDestination = new Rect(bounds.x + bounds.width - texture.width,
+                        bounds.y + bounds.height - texture.height, texture.width, texture.height);
             }
-            catch (Exception ex) { ReportFailure("integrated DayClock", "pixel text draw skipped", ex); }
+            catch (Exception ex) { ReportFailure("integrated DayClock", "pixel text preparation skipped", ex); }
         }
 
         internal static bool DrawVillageLabel(float x, float y, string text, int fontSize, int maximumWidth)
@@ -124,7 +148,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 Texture2D texture = VillageTexture(text, fontSize, maximumWidth);
-                if (texture != null) DrawTexture(new Rect(x, y, texture.width, texture.height), texture);
+                if (texture != null) DrawTexture(new Rect(x, y, texture.width, texture.height), texture, Color.white);
                 return texture != null;
             }
             catch (Exception ex)
@@ -135,35 +159,36 @@ namespace BetterKingdom.Collectors
         }
 
         internal static void DrawTextureLabel(float x, float y, Texture2D texture)
+        { DrawTextureLabelTint(x, y, texture, Color.white); }
+
+        internal static void DrawTextureLabelTint(float x, float y, Texture2D texture, Color tint)
+        { DrawTextureLabelTintScaled(x, y, texture, tint, 1f); }
+
+        internal static void DrawTextureLabelTintScaled(float x, float y, Texture2D texture, Color tint, float scale)
         {
             try
             {
-                if (texture != null) DrawTexture(new Rect(x, y, texture.width, texture.height), texture);
+                if (texture == null) return;
+                float safeScale = float.IsNaN(scale) || float.IsInfinity(scale) ? 1f : Mathf.Clamp(scale, 0.5f, 2f);
+                DrawTexture(new Rect(x, y, texture.width * safeScale, texture.height * safeScale), texture, tint);
             }
             catch (Exception ex) { ReportFailure("VillageHUD money", "pixel text draw skipped", ex); }
         }
+
+        internal static void DrawPreparedTexture(Rect destination, Texture2D texture, Color tint)
+        { DrawTexture(destination, texture, tint); }
 
         internal static void DrawPanel(Rect bounds)
         {
             if (bounds.width <= 0f || bounds.height <= 0f) return;
             try
             {
-                if (_panelPixel == null)
-                {
-                    _panelPixel = new Texture2D(1, 1, TextureFormat.RGBA32, false);
-                    _panelPixel.name = "Better Kingdom HUD panel pixel";
-                    _panelPixel.hideFlags = HideFlags.HideAndDontSave;
-                    _panelPixel.filterMode = FilterMode.Point;
-                    _panelPixel.SetPixel(0, 0, Color.white);
-                    _panelPixel.Apply(false, true);
-                }
+                if (_panelPixel == null) return;
 
                 Color previousColor = GUI.color;
-                float opacity = Plugin.VillageHudOpacity == null
-                    ? 0.9f : Mathf.Clamp(Plugin.VillageHudOpacity.Value, 0.25f, 1f);
                 try
                 {
-                    GUI.color = new Color(0.10f, 0.085f, 0.065f, previousColor.a * opacity * 0.72f);
+                    GUI.color = new Color(0.10f, 0.085f, 0.065f, previousColor.a * _preparedOpacity * 0.72f);
                     GUI.DrawTexture(bounds, _panelPixel, ScaleMode.StretchToFill, true);
                 }
                 finally { GUI.color = previousColor; }
@@ -171,13 +196,62 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { ReportFailure("VillageHUD panel", "pixel panel draw skipped", ex); }
         }
 
+        internal static void PrepareRenderResources()
+        {
+            try
+            {
+                PrepareTextureStyle();
+                if (_panelPixel != null) return;
+                _panelPixel = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                _panelPixel.name = "Better Kingdom HUD panel pixel";
+                _panelPixel.hideFlags = HideFlags.HideAndDontSave;
+                _panelPixel.filterMode = FilterMode.Point;
+                _panelPixel.SetPixel(0, 0, Color.white);
+                _panelPixel.Apply(false, true);
+            }
+            catch (Exception ex)
+            {
+                DestroyTexture(_panelPixel);
+                _panelPixel = null;
+                ReportFailure("VillageHUD", "render resource preparation skipped", ex);
+            }
+        }
+
+        private static void PrepareTextureStyle()
+        {
+            _preparedOpacity = Plugin.VillageHudOpacity == null
+                ? 0.9f : Mathf.Clamp(Plugin.VillageHudOpacity.Value, 0.25f, 1f);
+            if (_textureStyle != null) return;
+            _textureStyle = new GUIStyle(GUIStyle.none);
+            _textureStyle.imagePosition = ImagePosition.ImageOnly;
+            _textureStyle.alignment = TextAnchor.UpperLeft;
+            _textureStyle.padding = new RectOffset(0, 0, 0, 0);
+            _textureStyle.border = new RectOffset(0, 0, 0, 0);
+            _textureStyle.stretchWidth = false;
+            _textureStyle.stretchHeight = false;
+        }
+
         internal static void Cleanup()
         {
-            DestroyTexture(_villageTexture);
-            DestroyTexture(_bankTexture);
-            DestroyTexture(_currencyTexture);
+            ClearTextCache(Village);
+            ClearTextCache(Bank);
+            ClearTextCache(Currency);
+            ClearTextCache(Gems);
+            ClearTextCache(Automation);
+            ClearTextCache(Recruitment);
+            ClearTextCache(Bakery);
+            ClearTextCache(KingdomTitle);
+            ClearTextCache(EconomyTitle);
             DestroyTexture(_panelPixel);
             _panelPixel = null;
+            _pixelBuffer = null;
+            CleanupDayClockTextures();
+            _textureStyle = null;
+            ReportedFailures.Clear();
+        }
+
+        internal static void CleanupDayClockTextures()
+        {
             for (int i = 0; i < DayClockTextures.Length; i++)
             {
                 DestroyTexture(DayClockTextures[i]);
@@ -187,22 +261,44 @@ namespace BetterKingdom.Collectors
                 DayClockWidths[i] = 0;
                 DayClockAlignments[i] = 0;
             }
-            _villageTexture = null;
-            _bankTexture = null;
-            _currencyTexture = null;
-            _villageText = null;
-            _bankText = null;
-            _currencyText = null;
-            _villageScale = _villageWidth = 0;
-            _bankScale = _bankWidth = 0;
-            _currencyScale = _currencyWidth = 0;
-            _textureStyle = null;
-            ReportedFailures.Clear();
+            _dayClockBlockDestination = default(Rect);
         }
 
-        private static Texture2D ReplaceTexture(Texture2D previous, string text, int scale, int maximumWidth,
-            string owner)
+        internal static void CleanupVillageTextures()
         {
+            ClearTextCache(Village);
+            ClearTextCache(Bank);
+            ClearTextCache(Currency);
+            ClearTextCache(Gems);
+            ClearTextCache(Automation);
+            ClearTextCache(Recruitment);
+            ClearTextCache(Bakery);
+            ClearTextCache(KingdomTitle);
+            ClearTextCache(EconomyTitle);
+            DestroyTexture(_panelPixel);
+            _panelPixel = null;
+        }
+
+        private static Texture2D GetTexture(TextTextureCache cache, string text, int scale, int maximumWidth, string owner)
+        {
+            int width = Math.Max(1, maximumWidth);
+            if (cache.Texture == null || !Matches(cache.Text, cache.Scale, cache.Width, text, scale, width))
+            {
+                if (TryReplaceTexture(cache.Texture, text, scale, width, owner, out Texture2D updated))
+                {
+                    cache.Texture = updated;
+                    cache.Text = text;
+                    cache.Scale = scale;
+                    cache.Width = width;
+                }
+            }
+            return cache.Texture;
+        }
+
+        private static bool TryReplaceTexture(Texture2D previous, string text, int scale, int maximumWidth,
+            string owner, out Texture2D texture)
+        {
+            texture = previous;
             try
             {
                 string[] sourceLines = (text ?? string.Empty).Replace("\r", string.Empty).Split('\n');
@@ -221,9 +317,10 @@ namespace BetterKingdom.Collectors
                     }
                 }
                 height = Math.Max(1, height);
-                var pixels = new Color32[width * height];
-                var clear = new Color32(0, 0, 0, 0);
-                for (int i = 0; i < pixels.Length; i++) pixels[i] = clear;
+                int pixelCount = checked(width * height);
+                if (_pixelBuffer == null || _pixelBuffer.Length != pixelCount)
+                    _pixelBuffer = new Color32[pixelCount];
+                Array.Clear(_pixelBuffer, 0, _pixelBuffer.Length);
 
                 int lineTop = height;
                 for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
@@ -242,9 +339,9 @@ namespace BetterKingdom.Collectors
                             for (int column = 0; column < HudLayoutRules.GlyphWidth; column++)
                             {
                                 if (glyph[row][column] != '1') continue;
-                                PutBlock(pixels, width, height, originX + column * layout.Scale + 1,
+                                PutBlock(_pixelBuffer, width, height, originX + column * layout.Scale + 1,
                                     originY - 1, layout.Scale, Shadow);
-                                PutBlock(pixels, width, height, originX + column * layout.Scale,
+                                PutBlock(_pixelBuffer, width, height, originX + column * layout.Scale,
                                     originY, layout.Scale, Ink);
                             }
                         }
@@ -253,44 +350,48 @@ namespace BetterKingdom.Collectors
                     if (lineIndex + 1 < lines.Count) lineTop -= HudLayoutRules.LineSpacing * scale;
                 }
 
-                var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-                texture.filterMode = FilterMode.Point;
-                texture.wrapMode = TextureWrapMode.Clamp;
-                texture.SetPixels32(pixels);
-                texture.Apply(false, false);
-                DestroyTexture(previous);
-                return texture;
+                bool reuse = previous != null && previous.width == width && previous.height == height;
+                Texture2D updated = reuse ? previous : new Texture2D(width, height, TextureFormat.RGBA32, false);
+                try
+                {
+                    if (!reuse)
+                    {
+                        updated.name = "Better Kingdom " + owner;
+                        updated.hideFlags = HideFlags.HideAndDontSave;
+                        updated.filterMode = FilterMode.Point;
+                        updated.wrapMode = TextureWrapMode.Clamp;
+                    }
+                    updated.SetPixels32(_pixelBuffer);
+                    updated.Apply(false, false);
+                }
+                catch
+                {
+                    if (!reuse) DestroyTexture(updated);
+                    throw;
+                }
+                if (!reuse) DestroyTexture(previous);
+                texture = updated;
+                RuntimePerformanceDiagnostics.RecordHudTextureRegeneration();
+                return true;
             }
             catch (Exception ex)
             {
                 ReportFailure(owner, "pixel font texture creation skipped", ex);
-                return previous;
+                return false;
             }
         }
 
-        private static void DrawTexture(Rect destination, Texture2D texture)
+        private static void DrawTexture(Rect destination, Texture2D texture, Color tint)
         {
             if (texture == null) throw new ArgumentNullException(nameof(texture));
-            if (_textureStyle == null)
-            {
-                _textureStyle = new GUIStyle(GUIStyle.none);
-                _textureStyle.imagePosition = ImagePosition.ImageOnly;
-                _textureStyle.alignment = TextAnchor.UpperLeft;
-                _textureStyle.padding = new RectOffset(0, 0, 0, 0);
-                _textureStyle.border = new RectOffset(0, 0, 0, 0);
-                _textureStyle.stretchWidth = false;
-                _textureStyle.stretchHeight = false;
-            }
+            if (_textureStyle == null) return;
             _textureStyle.normal.background = texture;
             _textureStyle.fixedWidth = destination.width;
             _textureStyle.fixedHeight = destination.height;
             Color previousColor = GUI.color;
-            float opacity = Plugin.VillageHudOpacity == null
-                ? 0.9f : Mathf.Clamp(Plugin.VillageHudOpacity.Value, 0.25f, 1f);
             try
             {
-                GUI.color = new Color(previousColor.r, previousColor.g, previousColor.b,
-                    previousColor.a * opacity);
+                GUI.color = new Color(tint.r, tint.g, tint.b, previousColor.a * _preparedOpacity * tint.a);
                 GUI.Label(destination, GUIContent.none, _textureStyle);
             }
             finally { GUI.color = previousColor; }
@@ -301,6 +402,16 @@ namespace BetterKingdom.Collectors
         {
             return cachedScale == scale && cachedWidth == width &&
                 string.Equals(cachedText, text, StringComparison.Ordinal);
+        }
+
+        private static void ClearTextCache(TextTextureCache cache)
+        {
+            if (cache == null) return;
+            DestroyTexture(cache.Texture);
+            cache.Texture = null;
+            cache.Text = null;
+            cache.Scale = 0;
+            cache.Width = 0;
         }
 
         private static bool MatchesDayClock(int slot, string text, int scale, int width, int alignment)
@@ -334,7 +445,13 @@ namespace BetterKingdom.Collectors
 
         private static void DestroyTexture(Texture2D texture)
         {
-            try { if (texture != null) UnityEngine.Object.Destroy(texture); }
+            try
+            {
+                if (texture == null) return;
+                if (_textureStyle != null && _textureStyle.normal.background == texture)
+                    _textureStyle.normal.background = null;
+                UnityEngine.Object.Destroy(texture);
+            }
             catch { }
         }
 

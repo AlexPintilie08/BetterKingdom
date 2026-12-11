@@ -1,5 +1,9 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using HarmonyLib;
+using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace BetterKingdom.Collectors
 {
@@ -100,6 +104,123 @@ namespace BetterKingdom.Collectors
             PayableShop shop = __instance as PayableShop;
             if (BakeryPricePolicy.IsNativeBakery(shop) && !BakeryPricePolicy.TrySetBreadPrice(shop, out _))
                 Plugin.LogSource?.LogWarning("Bakery price was not restored to one coin after native payment.");
+        }
+    }
+
+    /// <summary>
+    /// Replaces Baker's native one-at-a-time, 20-second polling coroutine with a short
+    /// native reservation batch. Movement, bread ownership, eating and promotion remain native.
+    /// </summary>
+    [HarmonyPatch(typeof(Baker), "CallBeggars")]
+    internal static class ParallelBakeryAssignmentPatch
+    {
+        private const float AssignmentPollSeconds = 0.5f;
+        private static float _nextWarning;
+
+        [HarmonyPrefix]
+        private static bool Prefix(Baker __instance, ref IEnumerator __result)
+        {
+            // Keep the native method intact when the feature is not requested. The existing
+            // SmartBakeryRecruitmentPatch still applies its configured recruitment gate.
+            if (__instance == null || Plugin.AutoRecruitment == null || !Plugin.AutoRecruitment.Value)
+                return true;
+            __result = AssignAvailableBreadInParallel(__instance);
+            return false;
+        }
+
+        private static IEnumerator AssignAvailableBreadInParallel(Baker baker)
+        {
+            var wait = new WaitForSeconds(AssignmentPollSeconds);
+            while (baker != null && baker.isActiveAndEnabled)
+            {
+                yield return wait;
+                using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.BakeryRecruitment))
+                {
+                    int madeAssignments = 0;
+                    try
+                    {
+                        if (!NetworkBigBoss.HasWorldAuth || !Managers.InstExists || Managers.Inst == null ||
+                            Managers.Inst.kingdom == null || Managers.Inst.game == null ||
+                            !Managers.Inst.game.InPlayableState)
+                            continue;
+
+                        Scene scene = SceneManager.GetActiveScene();
+                        if (!scene.IsValid() || !scene.isLoaded || baker.gameObject == null ||
+                            baker.gameObject.scene.handle != scene.handle)
+                            continue;
+
+                        if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop shop, out _))
+                            continue;
+                        List<Beggar> reservations = GameAccess.Read<List<Beggar>>(baker, "_beggars");
+                        if (reservations == null) continue;
+
+                        Kingdom kingdom = Managers.Inst.kingdom;
+                        int stock = Math.Max(0, shop.GetItemCount());
+                        int nativeCapacity = Math.Min(Math.Max(0, baker.maxBeggars), stock);
+                        int availableSlots = Math.Max(0, nativeCapacity - reservations.Count);
+                        if (availableSlots <= 0)
+                        { RecordBakeryMetrics(reservations, 0); continue; }
+
+                        int assignmentBudget = SmartRecruitmentPopulation.BeginParallelBakeryAssignment(baker, availableSlots);
+                        if (assignmentBudget <= 0)
+                        { RecordBakeryMetrics(reservations, 0); continue; }
+
+                        try
+                        {
+                            for (int i = 0; i < assignmentBudget; i++)
+                            {
+                                stock = Math.Max(0, shop.GetItemCount());
+                                nativeCapacity = Math.Min(Math.Max(0, baker.maxBeggars), stock);
+                                if (reservations.Count >= nativeCapacity) break;
+
+                                Beggar beggar = kingdom.GetClosestBeggar(baker.transform.position.x, candidate =>
+                                    candidate != null && candidate.isActiveAndEnabled && candidate.gameObject != null &&
+                                    candidate.gameObject.activeInHierarchy && candidate.gameObject.scene.handle == scene.handle &&
+                                    !candidate.hasFoundBaker && !candidate.ShouldPlayerControl());
+                                if (beggar == null) break;
+
+                                // ComeToBaker is the native reservation/movement transition. Its
+                                // Harmony population guard consumes this batch's shared budget.
+                                beggar.ComeToBaker(baker);
+                                if (!beggar.hasFoundBaker) break;
+                                baker.AddBeggar(beggar);
+                                SmartRecruitmentPopulation.CompleteParallelBakeryAssignment(beggar, baker);
+                                madeAssignments++;
+                            }
+                        }
+                        finally { SmartRecruitmentPopulation.EndParallelBakeryAssignment(); }
+
+                        RecordBakeryMetrics(reservations, madeAssignments);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (Plugin.LogSource != null && Time.unscaledTime >= _nextWarning)
+                        {
+                            _nextWarning = Time.unscaledTime + 10f;
+                            Plugin.LogSource.LogWarning("Parallel Bakery reservation pass deferred safely: " +
+                                ex.GetType().Name + ": " + ex.Message);
+                        }
+                        SmartRecruitmentPopulation.EndParallelBakeryAssignment();
+                    }
+                }
+            }
+        }
+
+        private static void RecordBakeryMetrics(List<Beggar> reservations, int madeAssignments)
+        {
+            if (!RuntimePerformanceDiagnostics.IsActive || reservations == null) return;
+            int enRoute = 0;
+            for (int i = 0; i < reservations.Count; i++)
+            {
+                Beggar current = reservations[i];
+                if (current == null || !current.hasFoundBaker) continue;
+                try
+                {
+                    if (!GameAccess.Read<bool>(current, "_isEating")) enRoute++;
+                }
+                catch { enRoute++; }
+            }
+            RuntimePerformanceDiagnostics.RecordBakeryPipeline(madeAssignments, enRoute, reservations.Count);
         }
     }
 }
