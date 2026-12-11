@@ -23,6 +23,8 @@ namespace BetterKingdom.Collectors
 
         internal bool TrySave(string campaignKey, AutoBankerLedger ledger, out string error)
         {
+            using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.Persistence))
+            {
             error = null;
             if (!TryPath(campaignKey, out string path))
             { error = "CAMPAIGN_KEY_INVALID: the verified campaign key contains unsupported characters or exceeds 80 characters."; return false; }
@@ -50,10 +52,13 @@ namespace BetterKingdom.Collectors
                 catch (Exception cleanupError) { error += " (" + DescribeFailure("remove temporary sidecar", cleanupError) + ")"; }
                 return false;
             }
+            }
         }
 
         internal bool TryLoad(string campaignKey, out AutoBankerLedger ledger, out string error)
         {
+            using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.Persistence))
+            {
             ledger = null;
             error = null;
             if (!TryPath(campaignKey, out string path))
@@ -73,6 +78,7 @@ namespace BetterKingdom.Collectors
                 return true;
             }
             catch (Exception ex) { ledger = null; error = DescribeFailure("deserialize sidecar", ex); return false; }
+            }
         }
 
         private static string DescribeFailure(string operation, Exception exception)

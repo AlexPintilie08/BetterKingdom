@@ -241,6 +241,7 @@ namespace BetterKingdom.Collectors
                     try { RefreshNativeBankState(kingdom, bankAfter); }
                     catch (Exception ex) { ReportException("Quick Withdraw Banker display/stat refresh", ex); }
                     VillageHUDRenderer.InvalidateStatistics();
+                    RuntimePerformanceDiagnostics.RecordEconomicTransaction();
                     Plugin.LogSource?.LogInfo("Quick Withdraw transferred " + amount + " coins; wallet=" +
                         walletCoins + "->" + (walletCoins + amount) + "; bank=" + bankBefore + "->" +
                         bankAfter + "; activeLimit=" + coinLimit + "; gems and other currencies unchanged; source=" + source + ".");
@@ -463,6 +464,7 @@ namespace BetterKingdom.Collectors
 
             try { RefreshNativeBankState(kingdom, bankAfter); }
             catch (Exception ex) { ReportException("native Banker display/stat refresh after a completed deposit", ex); }
+            RuntimePerformanceDiagnostics.RecordEconomicTransaction();
 
             if (Plugin.LogSource != null && Time.unscaledTime >= _nextSuccessLog)
             {

@@ -155,6 +155,7 @@ namespace BetterKingdom.Collectors
 
                 if ((long)snapshot.BeggarsEnRoute + snapshot.BeggarsEating > snapshot.Beggars)
                 { reason = "native Bakery recruitment pipeline exceeds the live Beggar population"; return false; }
+                RuntimePerformanceDiagnostics.RecordNpcCount(snapshot.Residents + snapshot.Beggars);
                 return true;
             }
             catch (Exception ex)

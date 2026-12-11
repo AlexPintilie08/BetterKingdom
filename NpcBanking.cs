@@ -161,6 +161,7 @@ namespace BetterKingdom.Collectors
 
             try { AutoDeposit.RefreshNativeBankState(kingdom, bankAfter); }
             catch (Exception ex) { Report("refresh-" + ex.GetType().FullName, "NPC deposit was conserved, but native bank display refresh failed: " + Describe(ex)); }
+            RuntimePerformanceDiagnostics.RecordEconomicTransaction();
             if (Plugin.LogSource != null && Time.unscaledTime >= _nextSuccessLog)
             {
                 _nextSuccessLog = Time.unscaledTime + 15f;

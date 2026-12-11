@@ -4,10 +4,10 @@
     <TargetFramework Condition="'$(BetterKingdomPlatform)' == 'macOS'">netstandard2.1</TargetFramework>
     <AssemblyName>BetterKingdom</AssemblyName>
     <RootNamespace>BetterKingdom.Collectors</RootNamespace>
-    <Version>2.2.0-alpha.1</Version>
-    <AssemblyVersion>2.2.0.0</AssemblyVersion>
-    <FileVersion>2.2.0.0</FileVersion>
-    <InformationalVersion>2.2.0-alpha.1</InformationalVersion>
+    <Version>2.3.0-alpha.1</Version>
+    <AssemblyVersion>2.3.0.0</AssemblyVersion>
+    <FileVersion>2.3.0.0</FileVersion>
+    <InformationalVersion>2.3.0-alpha.1</InformationalVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>

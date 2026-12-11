@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using BepInEx.Configuration;
 using UnityEngine;
 
 namespace BetterKingdom.Collectors
@@ -27,6 +28,7 @@ namespace BetterKingdom.Collectors
         ArcherMoverHooks,
         ArcherShouldGoToWall,
         ArcherShouldShoot,
+        Persistence,
         Count
     }
 
@@ -60,7 +62,7 @@ namespace BetterKingdom.Collectors
             "SmartArchers", "SmartWorkersGeo", "SmartWorkersDispatch", "EnhancedStatues", "AutoBanker",
             "VillageHUDSampling", "VillageHUDRendering", "WallIntegrity", "DayClock", "RuntimeDriver",
             "ArmyHooks", "BankResolver", "ArcherDepthAssignment", "ArcherPlanner", "ArcherGeometry",
-            "ArcherWallTarget", "ArcherMoverHooks", "ArcherShouldGoToWall", "ArcherShouldShoot"
+            "ArcherWallTarget", "ArcherMoverHooks", "ArcherShouldGoToWall", "ArcherShouldShoot", "Persistence"
         };
         private static readonly FrameSpikeThreshold[] SpikeBands =
         {
@@ -88,6 +90,20 @@ namespace BetterKingdom.Collectors
         private static long _profilerTimestampReads;
         private static long _profilerAllocationCounterReads;
         private static long _profilerHookProbes;
+        private static long _scanCacheHits;
+        private static long _scanCacheMisses;
+        private static long _economicTransactions;
+        private static int _currentNpcCount = -1;
+        private static int _gc0AtReportStart;
+        private static int _gc1AtReportStart;
+        private static int _gc2AtReportStart;
+        private static bool _overlayVisible;
+        private static bool _runtimeCollectionRequested;
+        private static bool _reportedOwnShortcutConflict;
+        private static bool _reportedNativePauseConflict;
+        private static string _overlayText = "Collecting the first 15-second sample…";
+        private static GUIStyle _overlayBoxStyle;
+        private static GUIStyle _overlayTextStyle;
         private static uint _subsystemsInSampleInterval;
         private static float _nextReport;
         private static long _allocatedAtLastReport;
@@ -224,6 +240,115 @@ namespace BetterKingdom.Collectors
         internal static void RecordSnapshot(PerformanceSubsystem subsystem, int resultCount)
         { RecordCollectionCore(subsystem, resultCount, false); }
 
+        internal static void RecordScanCacheHit()
+        {
+            if (_active) _scanCacheHits++;
+        }
+
+        internal static void RecordScanCacheMiss()
+        {
+            if (_active) _scanCacheMisses++;
+        }
+
+        internal static void RecordEconomicTransaction()
+        {
+            if (_active) _economicTransactions++;
+        }
+
+        internal static void RecordNpcCount(int count)
+        {
+            if (_active && count >= 0) _currentNpcCount = count;
+        }
+
+        internal static void TickInput()
+        {
+            bool configured = Plugin.EnablePerformanceDiagnostics != null && Plugin.EnablePerformanceDiagnostics.Value;
+            if (!_overlayVisible && !configured) _runtimeCollectionRequested = false;
+
+            ConfigEntry<KeyboardShortcut> entry = Plugin.PerformanceOverlayKey;
+            if (entry == null || entry.Value.MainKey == KeyCode.None || !entry.Value.IsDown())
+            {
+                if (_overlayVisible && !configured) _runtimeCollectionRequested = true;
+                return;
+            }
+            if (Menu.IsMenuShown) return;
+
+            KeyCode key = entry.Value.MainKey;
+            if (ConflictsWithBetterKingdomShortcut(key))
+            {
+                if (!_reportedOwnShortcutConflict)
+                {
+                    _reportedOwnShortcutConflict = true;
+                    Plugin.LogSource?.LogWarning("Performance overlay key ignored because it matches Better Kingdom's Q, E, or T shortcut. Choose another PerformanceOverlayKey.");
+                }
+                return;
+            }
+            if (key == KeyCode.P && NativeDebugToolsOwnsPauseKey())
+            {
+                if (!_reportedNativePauseConflict)
+                {
+                    _reportedNativePauseConflict = true;
+                    Plugin.LogSource?.LogWarning("Performance overlay left P to the native DebugTools pause handler; choose another PerformanceOverlayKey to avoid changing game time.");
+                }
+                return;
+            }
+
+            _overlayVisible = !_overlayVisible;
+            _runtimeCollectionRequested = _overlayVisible && !configured;
+            if (_overlayVisible && !_active) _overlayText = "Collecting the first 15-second sample…";
+        }
+
+        internal static void OnGUI()
+        {
+            if (!_overlayVisible || Event.current == null || Event.current.type != EventType.Repaint) return;
+            try
+            {
+                if (_overlayBoxStyle == null)
+                {
+                    _overlayBoxStyle = new GUIStyle(GUI.skin.box);
+                    _overlayBoxStyle.alignment = TextAnchor.UpperLeft;
+                    _overlayBoxStyle.padding = new RectOffset(10, 10, 8, 8);
+                    _overlayTextStyle = new GUIStyle(GUI.skin.label);
+                    _overlayTextStyle.alignment = TextAnchor.UpperLeft;
+                    _overlayTextStyle.fontSize = 12;
+                    _overlayTextStyle.wordWrap = true;
+                    _overlayTextStyle.normal.textColor = new Color(0.94f, 0.88f, 0.72f, 1f);
+                }
+                float width = Math.Max(220f, Math.Min(460f, Screen.width - 24f));
+                float height = Math.Min(196f, Math.Max(120f, Screen.height - 24f));
+                float x = Math.Max(12f, Screen.width - width - 12f);
+                const float y = 12f;
+                Rect bounds = new Rect(x, y, width, height);
+                GUI.Box(bounds, "Better Kingdom · Performance", _overlayBoxStyle);
+                GUI.Label(new Rect(x + 10f, y + 28f, width - 20f, height - 36f),
+                    _overlayText, _overlayTextStyle);
+            }
+            catch (Exception ex)
+            {
+                if (Plugin.LogSource != null)
+                    Plugin.LogSource.LogWarning("Performance overlay draw skipped: " + ex.GetType().Name);
+                _overlayVisible = false;
+            }
+        }
+
+        private static bool ConflictsWithBetterKingdomShortcut(KeyCode key)
+        {
+            return (Plugin.WalletModeToggle != null && Plugin.WalletModeToggle.Value.MainKey == key) ||
+                (Plugin.QuickWithdrawKey != null && Plugin.QuickWithdrawKey.Value.MainKey == key) ||
+                (Plugin.FastTimeKey != null && Plugin.FastTimeKey.Value.MainKey == key);
+        }
+
+        private static bool NativeDebugToolsOwnsPauseKey()
+        {
+            try
+            {
+                if (!DebugTools.InstExists) return false;
+                DebugTools native = DebugTools.Inst as DebugTools;
+                return native == null || native.isActiveAndEnabled;
+            }
+            catch { return true; }
+        }
+
         private static void RecordCollectionCore(PerformanceSubsystem subsystem, int resultCount, bool global)
         {
             if (!_active) return;
@@ -249,7 +374,8 @@ namespace BetterKingdom.Collectors
 
         internal static void SampleFrame(float unscaledDeltaTime)
         {
-            bool requested = Plugin.EnablePerformanceDiagnostics != null && Plugin.EnablePerformanceDiagnostics.Value;
+            bool requested = (Plugin.EnablePerformanceDiagnostics != null && Plugin.EnablePerformanceDiagnostics.Value) ||
+                _runtimeCollectionRequested;
             if (!requested)
             {
                 if (_active) Stop();
@@ -293,6 +419,13 @@ namespace BetterKingdom.Collectors
             if (_active) Stop();
             else ClearMetrics();
             _startFailed = false;
+            _overlayVisible = false;
+            _runtimeCollectionRequested = false;
+            _reportedOwnShortcutConflict = false;
+            _reportedNativePauseConflict = false;
+            _overlayText = "Collecting the first 15-second sample…";
+            _overlayBoxStyle = null;
+            _overlayTextStyle = null;
         }
 
         private static bool Start()
@@ -351,6 +484,10 @@ namespace BetterKingdom.Collectors
             _profilerTimestampReads = 0L;
             _profilerAllocationCounterReads = 0L;
             _profilerHookProbes = 0L;
+            _scanCacheHits = 0L;
+            _scanCacheMisses = 0L;
+            _economicTransactions = 0L;
+            _currentNpcCount = -1;
             Array.Clear(Calls, 0, Calls.Length);
             Array.Clear(TotalTicks, 0, TotalTicks.Length);
             Array.Clear(PeakTicks, 0, PeakTicks.Length);
@@ -371,6 +508,9 @@ namespace BetterKingdom.Collectors
             Array.Clear(SpikeSubsystemCorrelation, 0, SpikeSubsystemCorrelation.Length);
             for (int i = 0; i < DurationSamples.Length; i++)
                 if (DurationSamples[i] != null) Array.Clear(DurationSamples[i], 0, DurationSamples[i].Length);
+            _gc0AtReportStart = GC.CollectionCount(0);
+            _gc1AtReportStart = GC.CollectionCount(1);
+            _gc2AtReportStart = GC.CollectionCount(2);
         }
 
         private static void Record(int subsystem, long exclusiveTicks, long exclusiveAllocated)
@@ -434,6 +574,26 @@ namespace BetterKingdom.Collectors
                 }
                 else line.Append("--/--/--/--");
 
+                long managedHeapBytes = GC.GetTotalMemory(false);
+                int gc0 = Math.Max(0, GC.CollectionCount(0) - _gc0AtReportStart);
+                int gc1 = Math.Max(0, GC.CollectionCount(1) - _gc1AtReportStart);
+                int gc2 = Math.Max(0, GC.CollectionCount(2) - _gc2AtReportStart);
+                long cacheOperations = _scanCacheHits + _scanCacheMisses;
+                double cacheHitRate = cacheOperations == 0 ? 0d : (double)_scanCacheHits / cacheOperations;
+                line.Append("; managed-heap-bytes=").Append(managedHeapBytes.ToString(CultureInfo.InvariantCulture))
+                    .Append("; GC collections since previous report(0/1/2)=")
+                    .Append(gc0.ToString(CultureInfo.InvariantCulture)).Append('/')
+                    .Append(gc1.ToString(CultureInfo.InvariantCulture)).Append('/')
+                    .Append(gc2.ToString(CultureInfo.InvariantCulture));
+                line.Append("; frame-scan-cache hits/misses/rate=")
+                    .Append(_scanCacheHits.ToString(CultureInfo.InvariantCulture)).Append('/')
+                    .Append(_scanCacheMisses.ToString(CultureInfo.InvariantCulture)).Append('/')
+                    .Append(cacheHitRate.ToString("P1", CultureInfo.InvariantCulture));
+                line.Append("; NPCs=").Append(_currentNpcCount < 0 ? "unavailable" : _currentNpcCount.ToString(CultureInfo.InvariantCulture))
+                    .Append("; confirmed economic transactions=").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture));
+                line.Append("; FastTime=").Append(FastTimeController.MultiplierLabel)
+                    .Append("; Unity timeScale=").Append(Time.timeScale.ToString("F2", CultureInfo.InvariantCulture));
+
                 line.Append("; spikes >33/50/100/250ms=")
                     .Append(_spikeCounts[0].ToString(CultureInfo.InvariantCulture)).Append('/')
                     .Append(_spikeCounts[1].ToString(CultureInfo.InvariantCulture)).Append('/')
@@ -479,6 +639,8 @@ namespace BetterKingdom.Collectors
                     if (SnapshotCounts[i] > 0) AppendSnapshotMetrics(line, i);
                 }
 
+                _overlayText = BuildOverlayText(count, managedHeapBytes, gc0, gc1, gc2,
+                    cacheHitRate, cacheOperations, Time.timeScale);
                 Plugin.LogSource?.LogInfo(line.ToString());
                 bool allocationCounterWasAvailable = _allocationCounterAvailable;
                 ClearMetrics();
@@ -486,6 +648,49 @@ namespace BetterKingdom.Collectors
             }
             catch (Exception ex)
             { Plugin.LogSource?.LogWarning("Performance diagnostic sample was skipped: " + ex.GetType().Name); }
+        }
+
+        private static string BuildOverlayText(int frameSampleCount, long managedHeapBytes,
+            int gc0, int gc1, int gc2, double cacheHitRate, long cacheOperations, float unityTimeScale)
+        {
+            var text = new StringBuilder(512);
+            text.Append("15 s sample · FPS ")
+                .Append(_frameIntervalSeconds > 0d ? (_frameIntervalCount / _frameIntervalSeconds).ToString("F1", CultureInfo.InvariantCulture) : "--")
+                .Append(" · frame ms avg/P50/P95/P99 ");
+            if (frameSampleCount > 0)
+                text.Append((_frameIntervalCount > 0 ? _frameIntervalSeconds * 1000d / _frameIntervalCount : 0d).ToString("F2", CultureInfo.InvariantCulture))
+                    .Append('/').Append(PercentileMilliseconds(frameSampleCount, 0.50d).ToString("F2", CultureInfo.InvariantCulture))
+                    .Append('/').Append(PercentileMilliseconds(frameSampleCount, 0.95d).ToString("F2", CultureInfo.InvariantCulture))
+                    .Append('/').Append(PercentileMilliseconds(frameSampleCount, 0.99d).ToString("F2", CultureInfo.InvariantCulture));
+            else text.Append("--/--/--/--");
+
+            text.Append("\nManaged heap ").Append((managedHeapBytes / (1024d * 1024d)).ToString("F1", CultureInfo.InvariantCulture))
+                .Append(" MiB · GC Δ ").Append(gc0).Append('/').Append(gc1).Append('/').Append(gc2);
+            text.Append("\nScene scans ").Append((_scanCacheMisses / ReportIntervalSeconds).ToString("F2", CultureInfo.InvariantCulture))
+                .Append("/s · frame-cache hit ").Append(cacheOperations == 0 ? "--" : cacheHitRate.ToString("P0", CultureInfo.InvariantCulture));
+            text.Append("\nNPCs ").Append(_currentNpcCount < 0 ? "--" : _currentNpcCount.ToString(CultureInfo.InvariantCulture))
+                .Append(" · confirmed transactions ").Append(_economicTransactions.ToString(CultureInfo.InvariantCulture)).Append("/15s");
+            text.Append("\nBetter Kingdom measured CPU ").Append(ToMilliseconds(_nonOverlappingTicks).ToString("F2", CultureInfo.InvariantCulture))
+                .Append(" ms · native frame remainder is not assigned");
+            text.Append("\nSimulation · Fast Time ").Append(FastTimeController.MultiplierLabel)
+                .Append(" · Unity timeScale ").Append(unityTimeScale.ToString("F2", CultureInfo.InvariantCulture));
+
+            int first = -1, second = -1;
+            for (int i = 0; i < Calls.Length; i++)
+            {
+                if (Calls[i] == 0) continue;
+                if (first < 0 || TotalTicks[i] > TotalTicks[first]) { second = first; first = i; }
+                else if (second < 0 || TotalTicks[i] > TotalTicks[second]) second = i;
+            }
+            if (first >= 0)
+            {
+                text.Append("\nTop module ").Append(SubsystemNames[first]).Append(' ')
+                    .Append(ToMilliseconds(TotalTicks[first]).ToString("F2", CultureInfo.InvariantCulture)).Append(" ms");
+                if (second >= 0)
+                    text.Append(" · ").Append(SubsystemNames[second]).Append(' ')
+                        .Append(ToMilliseconds(TotalTicks[second]).ToString("F2", CultureInfo.InvariantCulture)).Append(" ms");
+            }
+            return text.ToString();
         }
 
         private static void AppendSubsystemMetrics(StringBuilder line, int index)

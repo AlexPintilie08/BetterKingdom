@@ -26,8 +26,12 @@ namespace BetterKingdom.Collectors
 
             Type type = typeof(T);
             if (FrameSnapshots.TryGetValue(type, out Il2CppReferenceArray<UnityEngine.Object> cached))
+            {
+                RuntimePerformanceDiagnostics.RecordScanCacheHit();
                 return cached;
+            }
 
+            RuntimePerformanceDiagnostics.RecordScanCacheMiss();
             Il2CppReferenceArray<UnityEngine.Object> found;
 #if BETTERKINGDOM_MACOS
             UnityEngine.Object[] results = UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);

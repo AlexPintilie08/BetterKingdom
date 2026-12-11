@@ -205,7 +205,7 @@ namespace BetterKingdom.Collectors
         private const float CompactGoalRetryInterval = 0.8f;
         private const int FormationWorkPerTick = 20;
         private const float NativeGuardSampleInterval = 0.5f;
-        private const float NativeGuardSummaryInterval = 5f;
+        private const float NativeGuardSummaryInterval = 30f;
         private const int NativeGuardSampleBatch = 32;
         private static int _kingdomId;
         private static int _island = -1;
@@ -1385,7 +1385,7 @@ namespace BetterKingdom.Collectors
         private static void FlushClusterDiagnostics(float now)
         {
             if (now < _nextClusterDiagnosticAt || ArcherDiagnostics.Count == 0 || Plugin.LogSource == null) return;
-            _nextClusterDiagnosticAt = now + 5f;
+            _nextClusterDiagnosticAt = now + 30f;
             int eligible = 0, assigned = 0, colliderBlocked = 0, plannerRejected = 0, nativeFallback = 0;
             int inactive = 0, knight = 0, guardSlot = 0, notWallDefense = 0, playerControl = 0;
             int runtimeGate = 0, worldNotReady = 0, invalidIdentity = 0, invalidTarget = 0;
@@ -2178,7 +2178,7 @@ namespace BetterKingdom.Collectors
                 if (Plugin.DiagnosticsRunSmartArchers) _clusterGoalCorrections++;
                 if (Plugin.LogSource != null && now >= _nextGoalDiagnosticAt)
                 {
-                    _nextGoalDiagnosticAt = now + 5f;
+                    _nextGoalDiagnosticAt = now + 30f;
                     Plugin.LogSource.LogInfo("SmartArchers compact formation goal refreshed: Archer=" + archer.GetInstanceID() +
                         "; actualX=" + F(actualX) + "; previousGoalX=" + F(goalX) + "; desiredX=" + F(desiredX) +
                         "; physicalPitch=" + F(physicalPitch) + "; colliderClear=true; side=" +
@@ -2265,7 +2265,7 @@ namespace BetterKingdom.Collectors
         private static void FlushDiagnostics(float now)
         {
             if (_pendingObservations <= 0 || now < _nextDiagnosticAt || Plugin.LogSource == null) return;
-            _nextDiagnosticAt = now + 5f;
+            _nextDiagnosticAt = now + 30f;
             Plugin.LogSource.LogInfo("SmartArchers wall-position diagnostics: observed=" + _pendingObservations +
                 "; corrected=" + _pendingCorrections + "; last=" + _lastDiagnostic);
             _pendingObservations = 0;
@@ -2412,7 +2412,7 @@ namespace BetterKingdom.Collectors
                 mover.SetGoalNoHaglet(state.AppliedTargetX, speed);
                 if (Plugin.LogSource != null && now >= _nextGoalDiagnosticAt)
                 {
-                    _nextGoalDiagnosticAt = now + 5f;
+                    _nextGoalDiagnosticAt = now + 30f;
                     Plugin.LogSource.LogInfo("SmartArchers defensive mover replan: Archer=" + archer.GetInstanceID() +
                         "; oldGoalX=" + F(oldGoalX) + "; safeGoalX=" + F(state.AppliedTargetX) +
                         "; speed=" + F(speed) + "; side=" + (rightSide ? "Right" : "Left") + ".");

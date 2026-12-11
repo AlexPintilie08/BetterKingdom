@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.2.0")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.3.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -18,6 +18,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> EnableHUD;
         internal static ConfigEntry<bool> VillageHudVisible;
         internal static ConfigEntry<int> VillageHudX, VillageHudY, VillageHudFontSize;
+        internal static ConfigEntry<float> VillageHudScale, VillageHudOpacity;
         internal static ConfigEntry<bool> VillageHudDetailedMode;
         internal static ConfigEntry<bool> AutoBankerEnabled, AutoRecruitment, SmartRecruitmentEnabled, EnableAutomaticPurchases, AutoBankerOnePurchaseTestMode, DetailedAutomationLog;
         internal static ConfigEntry<int> BankReserve;
@@ -29,6 +30,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<float> CoinBagScaleValue;
         internal static ConfigEntry<int> IndependentArcherCap;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
+        internal static ConfigEntry<KeyboardShortcut> PerformanceOverlayKey;
         internal static ConfigEntry<bool> DiagnosticRunSmartArchers;
         internal static ConfigEntry<bool> DiagnosticRunSmartWorkersGeo, DiagnosticRunSmartWorkersDispatch;
         internal static ConfigEntry<bool> DiagnosticRunEnhancedStatues, DiagnosticRunAutoBanker;
@@ -89,8 +91,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.2.0-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.2.0-alpha.1 (metadata 2.2.0).", true);
+                SmokeLog.StartSession("2.3.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.3.0-alpha.1 (metadata 2.3.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -100,7 +102,9 @@ namespace BetterKingdom.Collectors
             VillageHudX = Config.Bind("HUD", "X", VillageHUDRenderer.ReadLegacyX(Paths.ConfigPath, 12), "Top-left statistics offset from the left edge; the money block remains bottom-left.");
             VillageHudY = Config.Bind("HUD", "Y", VillageHUDRenderer.ReadLegacyY(Paths.ConfigPath, HudLayoutRules.SteamCounterClearance), "Top-left statistics offset from the top edge; values are clamped below the Steam FPS counter.");
             VillageHudFontSize = Config.Bind("HUD", "FontSize", VillageHUDRenderer.ReadLegacyFontSize(Paths.ConfigPath, 18), "Pixel font size; Coins/Gems render larger than statistics.");
-            VillageHudDetailedMode = Config.Bind("HUD", "DetailedMode", false, "Show every VillageHUD detail row; normal mode uses a compact nine-line layout.");
+            VillageHudScale = Config.Bind("HUD", "Scale", 1f, "Uniform display scale for VillageHUD and its economy block, bounded to 0.75..1.5.");
+            VillageHudOpacity = Config.Bind("HUD", "Opacity", 0.9f, "Pixel HUD opacity, bounded to 0.25..1.0.");
+            VillageHudDetailedMode = Config.Bind("HUD", "DetailedMode", false, "Show every VillageHUD detail row; normal mode uses a compact eight-line layout.");
             AutoBankerEnabled = Config.Bind("AutoBanker", "Enabled", false, "Enable AutoBanker planning and the optional Banker-funded native shop purchases.");
             AutoRecruitment = Config.Bind("AutoBanker", "AutoRecruitment", true,
                 "Allow native Bakery-based Beggar recruitment; direct player recruitment with coins remains available when this is disabled.");
@@ -123,7 +127,9 @@ namespace BetterKingdom.Collectors
             CoinBagScaleValue = Config.Bind("Economy", "CoinBagScale", 0.14f, "Fixed uniform runtime scale for the native Coins bag prefab and its child colliders. Gems are isolated and never scaled.");
             IndependentArcherCap = Config.Bind("AutoBanker", "IndependentArcherCap", 100, "Target for independent Archers only; Knight-attached Archers are tracked separately and available native escort slots add to bow demand.");
             EnablePerformanceDiagnostics = Config.Bind("Diagnostics", "EnablePerformanceDiagnostics", false,
-                "Opt-in profiler: collect frame percentiles/spikes, subsystem CPU distributions, scan sizes, and main-thread allocations; writes aggregated summaries every 15 seconds.");
+                "Opt-in profiler: collect frame percentiles/spikes, subsystem CPU distributions, scan/cache statistics, managed heap/GC counts, transactions, and main-thread allocations; writes aggregated summaries every 15 seconds.");
+            PerformanceOverlayKey = Config.Bind("Diagnostics", "PerformanceOverlayKey", new KeyboardShortcut(KeyCode.P),
+                "Toggle the optional profiler overlay. The native DebugTools P pause key is detected and left to the game; choose another key if P is reserved.");
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
                 "Opt-in read-only event log for native Director.ScheduleWaveToday calls and the currently active portal snapshot; does not alter or generate waves.");
             const string isolationDescription = "A/B diagnostic isolation gate. Defaults true to preserve v1.9.48 behavior. Set while the game is closed and restart; native Harmony hooks are never removed during invocation.";
@@ -296,7 +302,7 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.2.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
+            Log.LogInfo("Better Kingdom 2.3.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
                     ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
@@ -316,7 +322,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.2.0-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.3.0-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");

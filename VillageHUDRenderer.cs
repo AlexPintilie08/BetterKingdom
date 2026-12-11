@@ -228,11 +228,13 @@ namespace BetterKingdom.Collectors
             {
                 return;
             }
-            int maximumWidth = Math.Max(1, Math.Min(HudLayoutRules.VillageHudWidth, Screen.width - 24));
+            int maximumWidth = Math.Max(1, Math.Min(HudLayoutRules.VillageHudWidth, Screen.width - 40));
             bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
+            float hudScale = Plugin.VillageHudScale == null ? 1f : Mathf.Clamp(Plugin.VillageHudScale.Value, 0.75f, 1.5f);
             int requestedFontSize = detailedMode
                 ? Plugin.VillageHudFontSize.Value
                 : VillageHudTextRules.CompactFontSize(Plugin.VillageHudFontSize.Value);
+            requestedFontSize = Mathf.Clamp(Mathf.RoundToInt(requestedFontSize * hudScale), 1, 36);
             if (!string.IsNullOrEmpty(_text))
             {
                 int fontSize = HudLayoutRules.FitVillageFontSize(requestedFontSize,
@@ -241,29 +243,42 @@ namespace BetterKingdom.Collectors
                 if (texture != null)
                 {
                     int x, y;
+                    const int padding = 8;
                     HudLayoutRules.ClampVillageHudOrigin(Plugin.VillageHudX.Value, Plugin.VillageHudY.Value,
-                        texture.width, texture.height, Screen.width, Screen.height, out x, out y);
-                    HudPanelBounds village = HudLayoutRules.VillageHud(x, y, texture.width, texture.height);
+                        texture.width + padding * 2, texture.height + padding * 2,
+                        Screen.width, Screen.height, out x, out y);
+                    HudPanelBounds village = HudLayoutRules.VillageHud(x, y,
+                        texture.width + padding * 2, texture.height + padding * 2);
                     HudPanelBounds clock = HudLayoutRules.DayClock(Screen.width, Screen.height);
                     if (!HudLayoutRules.Overlaps(village, clock))
                     {
-                        bool drew = PixelTextRenderer.DrawVillageLabel(x, y, _text, fontSize, maximumWidth);
+                        PixelTextRenderer.DrawPanel(new Rect(x, y, village.Width, village.Height));
+                        bool drew = PixelTextRenderer.DrawVillageLabel(x + padding, y + padding, _text, fontSize, maximumWidth);
                         if (drew && !string.Equals(_lastDiagnosticState, "render-call-complete", StringComparison.Ordinal))
                             ReportDiagnostic("render-call-complete",
-                                "VillageHUD statistics draw completed through the pixel renderer; texture=" + texture.width + "x" + texture.height + ", position=" + x + "," + y + ".");
+                                "VillageHUD statistics draw completed through the pixel renderer; texture=" + texture.width + "x" + texture.height + ", panel=" + x + "," + y + ".");
                     }
                 }
             }
 
             int moneyWidth = HudLayoutRules.MoneyHudMaximumWidth(Screen.width);
-            int configuredMoneyFont = Plugin.VillageHudFontSize == null ? 18 : Plugin.VillageHudFontSize.Value;
+            int configuredMoneyFont = Mathf.Clamp(Mathf.RoundToInt(
+                (Plugin.VillageHudFontSize == null ? 18 : Plugin.VillageHudFontSize.Value) * hudScale), 1, 36);
+            configuredMoneyFont = HudLayoutRules.FitVillageFontSize(configuredMoneyFont, moneyWidth,
+                Screen.height, _bankLine + "\n" + _currencyLine + "\n" + _automationLine);
             Texture2D bankTexture = PixelTextRenderer.BankTexture(_bankLine, configuredMoneyFont, moneyWidth);
             Texture2D currencyTexture = PixelTextRenderer.CurrencyTexture(_currencyLine, configuredMoneyFont, moneyWidth);
             Texture2D automationTexture = PixelTextRenderer.CurrencyTexture(_automationLine, configuredMoneyFont, moneyWidth);
             if (bankTexture == null || currencyTexture == null || automationTexture == null) return;
             int moneyHeight = bankTexture.height + 6 + currencyTexture.height + 6 + automationTexture.height;
-            if (!HudLayoutRules.TryPlaceMoneyHud(Math.Max(bankTexture.width, currencyTexture.width),
-                moneyHeight, Screen.width, Screen.height, out int moneyX, out int moneyY)) return;
+            int contentWidth = Math.Max(bankTexture.width, Math.Max(currencyTexture.width, automationTexture.width));
+            const int moneyPadding = 8;
+            if (!HudLayoutRules.TryPlaceMoneyHud(contentWidth + moneyPadding * 2,
+                moneyHeight + moneyPadding * 2, Screen.width, Screen.height, out int panelX, out int panelY)) return;
+            PixelTextRenderer.DrawPanel(new Rect(panelX, panelY, contentWidth + moneyPadding * 2,
+                moneyHeight + moneyPadding * 2));
+            int moneyX = panelX + moneyPadding;
+            int moneyY = panelY + moneyPadding;
             PixelTextRenderer.DrawTextureLabel(moneyX, moneyY, bankTexture);
             PixelTextRenderer.DrawTextureLabel(moneyX, moneyY + bankTexture.height + 6, currencyTexture);
             PixelTextRenderer.DrawTextureLabel(moneyX, moneyY + bankTexture.height + 6 + currencyTexture.height + 6, automationTexture);

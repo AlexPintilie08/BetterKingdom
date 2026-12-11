@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.3.0-alpha.1 — 2026-12-11
+
+### Added
+
+- Added configurable VillageHUD `Scale` (0.75–1.5) and `Opacity` (0.25–1.0), with a cached one-pixel dark panel behind the compact pixel-art statistics and economy blocks. Textures remain cached by content and font size; the pixel backing texture is created once and released on unload.
+- Added the optional performance overlay on configurable `PerformanceOverlayKey = P`. With profiling disabled in config, showing the overlay temporarily starts a 15-second sampling window; hiding it stops that temporary collection. The existing profiler now reports frame FPS and P50/P95/P99, managed heap, GC collections, measured module CPU, scan-cache hit rate, scene scans, last validated NPC count, confirmed economic transactions, persistence cost, and Fast Time speed.
+- Added explicit profiling counters for frame-scan cache hits/misses, confirmed economic transfers, successful native population snapshots, and AutoBanker ledger I/O. Counters do no work when profiling is inactive.
+- Corrected the configuration help to state the compact view's actual eight rows.
+
+### Changed
+
+- Reduced verbose Smart Archers diagnostic summary/trace logging from every 5 seconds to every 30 seconds. Sampling, collision checks, goal planning, native movement, aiming and combat behavior are unchanged.
+- Bound BepInEx metadata to valid numeric version `2.3.0`; distribution metadata remains `2.3.0-alpha.1`.
+
+### Audit and validation
+
+- Decompiled the installed Kingdom `Assembly-CSharp.dll` locally. Native `DebugTools.Update` binds P to `OnButtonTogglePause`, which changes Unity time scale; the overlay therefore declines P while the native DebugTools component is active and asks the player to choose another key. It also rejects conflicts with Better Kingdom's Q, E and T keys.
+- The main project explicitly compiles 48 source files; 28 other tracked C# files are tests, collectors or prototypes excluded from the active DLL. They were kept intact. Shared frame-scoped Unity scans and the population, HUD, wall and worker caches were retained because extending scene snapshots across frames without reliable spawn/despawn invalidation could make shops, NPC counts or transactions stale.
+- No repeated audio call was found in the economy modules, and the latest Unity/BepInEx logs contain no audio subsystem error. No audio was suppressed. Animation-embedded events and live `AudioSource` concurrency need an in-game session to measure.
+- No native physics, culling, AI tick rate, wallet scale, economy, AutoBuy cadence, recruitment target, save or Unity asset was changed. A travel-aware exterior Builder safety gate and a threat/health-aware Archer coordinator were not introduced because the available static evidence cannot validate their native retreat, target, or projectile consequences.
+- Release macOS compilation succeeded with zero warnings and zero errors. The game was not started; no tests, harness, smoke run or gameplay session ran. HUD placement, hotkey dispatch, profiler sampling and gameplay impact await manual validation.
+
 ## 2.2.0-alpha.1 — 2026-12-11
 
 ### Fixed

@@ -11,6 +11,7 @@ namespace BetterKingdom.Collectors
         private static Texture2D _villageTexture;
         private static Texture2D _bankTexture;
         private static Texture2D _currencyTexture;
+        private static Texture2D _panelPixel;
         private static readonly Texture2D[] DayClockTextures = new Texture2D[3];
         private static string _villageText;
         private static string _bankText;
@@ -142,11 +143,41 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { ReportFailure("VillageHUD money", "pixel text draw skipped", ex); }
         }
 
+        internal static void DrawPanel(Rect bounds)
+        {
+            if (bounds.width <= 0f || bounds.height <= 0f) return;
+            try
+            {
+                if (_panelPixel == null)
+                {
+                    _panelPixel = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                    _panelPixel.name = "Better Kingdom HUD panel pixel";
+                    _panelPixel.hideFlags = HideFlags.HideAndDontSave;
+                    _panelPixel.filterMode = FilterMode.Point;
+                    _panelPixel.SetPixel(0, 0, Color.white);
+                    _panelPixel.Apply(false, true);
+                }
+
+                Color previousColor = GUI.color;
+                float opacity = Plugin.VillageHudOpacity == null
+                    ? 0.9f : Mathf.Clamp(Plugin.VillageHudOpacity.Value, 0.25f, 1f);
+                try
+                {
+                    GUI.color = new Color(0.10f, 0.085f, 0.065f, previousColor.a * opacity * 0.72f);
+                    GUI.DrawTexture(bounds, _panelPixel, ScaleMode.StretchToFill, true);
+                }
+                finally { GUI.color = previousColor; }
+            }
+            catch (Exception ex) { ReportFailure("VillageHUD panel", "pixel panel draw skipped", ex); }
+        }
+
         internal static void Cleanup()
         {
             DestroyTexture(_villageTexture);
             DestroyTexture(_bankTexture);
             DestroyTexture(_currencyTexture);
+            DestroyTexture(_panelPixel);
+            _panelPixel = null;
             for (int i = 0; i < DayClockTextures.Length; i++)
             {
                 DestroyTexture(DayClockTextures[i]);
@@ -253,7 +284,16 @@ namespace BetterKingdom.Collectors
             _textureStyle.normal.background = texture;
             _textureStyle.fixedWidth = destination.width;
             _textureStyle.fixedHeight = destination.height;
-            GUI.Label(destination, GUIContent.none, _textureStyle);
+            Color previousColor = GUI.color;
+            float opacity = Plugin.VillageHudOpacity == null
+                ? 0.9f : Mathf.Clamp(Plugin.VillageHudOpacity.Value, 0.25f, 1f);
+            try
+            {
+                GUI.color = new Color(previousColor.r, previousColor.g, previousColor.b,
+                    previousColor.a * opacity);
+                GUI.Label(destination, GUIContent.none, _textureStyle);
+            }
+            finally { GUI.color = previousColor; }
         }
 
         private static bool Matches(string cachedText, int cachedScale, int cachedWidth,

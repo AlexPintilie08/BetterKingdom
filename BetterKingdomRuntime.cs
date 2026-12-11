@@ -29,6 +29,8 @@ namespace BetterKingdom.Collectors
             bool walletHudRefreshNeeded = false;
             try { walletHudRefreshNeeded = AutoDeposit.TickInput(); }
             catch (Exception ex) { WarnThrottled("Wallet mode hotkey handling skipped: " + ex.GetType().Name + "."); }
+            try { RuntimePerformanceDiagnostics.TickInput(); }
+            catch (Exception ex) { WarnThrottled("Performance overlay input handling skipped: " + ex.GetType().Name + "."); }
             float deltaTime = Time.unscaledDeltaTime;
             float now = Time.unscaledTime;
             RuntimePerformanceDiagnostics.SampleFrame(deltaTime);
@@ -176,6 +178,7 @@ namespace BetterKingdom.Collectors
         {
             if (Plugin.DiagnosticsRunVillageHUD) VillageHUDRenderer.OnGUI();
             if (Plugin.DiagnosticsRunDayClock) DayClockRenderer.OnGUI();
+            RuntimePerformanceDiagnostics.OnGUI();
         }
 
         private void OnDestroy()

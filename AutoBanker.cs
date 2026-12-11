@@ -1847,6 +1847,7 @@ namespace BetterKingdom.Collectors
             _lastPersistenceDiagnosticCode = null;
             _nextPersistenceDiagnosticLog = 0f;
             _hudBlockingStatus = null;
+            RuntimePerformanceDiagnostics.RecordEconomicTransaction();
             int spendableAfter = AutoBankerRules.GetSpendableBankCoins(actualBank, reserve);
             _batchSpendableCoins = spendableAfter;
             SetSummary("Bank", actualBank);
