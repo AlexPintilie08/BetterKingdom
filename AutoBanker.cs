@@ -615,14 +615,41 @@ namespace BetterKingdom.Collectors
                     if (totalDemand <= 0)
                     {
                         _lastPurchaseBlock = null;
-                        _hudBlockingStatus = null;
+                        _hudBlockingStatus = "TARGETS MET";
                         SetSummary("NextPurchase", "NONE (all targets met)");
                         SetSummary("CanPurchase", "NO (no current demand)");
                         SetSummary("BlockingReason", "NONE (all targets met; Bakery stock is full or absent)");
                         return;
                     }
                     SetSummary("NextPurchase", "NONE (no eligible shop)");
-                    Block("SHOP_UNAVAILABLE", skippedShops ?? "no eligible shop for current demand");
+                    if (!string.IsNullOrEmpty(skippedShops))
+                    {
+                        string blockedBy = ClassifySkippedShopReasons(skippedShops);
+                        Block(blockedBy, skippedShops);
+                    }
+                    else if (!bakerySnapshotKnown && autoRecruitmentEnabled && populationDeficit > 0)
+                    {
+                        Block("SHOP_UNAVAILABLE", "Bakery recruitment demand is withheld because native Baker/PayableShop binding could not be resolved: " + bakeryReason +
+                            (unreservedPeasants <= 0 ? "; tool demand is also waiting for free Peasants" : string.Empty));
+                    }
+                    else if (unreservedPeasants <= 0 && farmerDeficit + workerDeficit + archerDeficit > 0)
+                    {
+                        bool missingBakery = autoRecruitmentEnabled && smartRecruitmentEnabled && populationDeficit > 0 &&
+                            bakerySnapshotKnown && bakerySnapshot.ActiveBakeries == 0;
+                        bool fullBakery = autoRecruitmentEnabled && smartRecruitmentEnabled && populationDeficit > 0 &&
+                            bakerySnapshotKnown && bakerySnapshot.ActiveBakeries > 0 && bakerySnapshot.AvailableShopSlots <= 0;
+                        Block("NO_AVAILABLE_PEASANTS", missingBakery
+                            ? "tool demand is held by the configured Peasant reserve; Bakery recruitment also has no active native Baker"
+                            : fullBakery
+                                ? "tool demand remains, but no Peasants are available after outstanding-tool and reserve accounting; Bakery stock is full"
+                                : "tool demand remains, but no Peasants are available after outstanding-tool and reserve accounting");
+                    }
+                    else if (autoRecruitmentEnabled && smartRecruitmentEnabled && populationDeficit > 0 && bakerySnapshotKnown &&
+                        bakerySnapshot.ActiveBakeries > 0 && bakerySnapshot.AvailableShopSlots <= 0)
+                    {
+                        Block("SHOP_FULL", "all active native Bakeries have no free bread slots while population deficit remains");
+                    }
+                    else Block("SHOP_UNAVAILABLE", "no eligible native shop can satisfy the current demand");
                     return;
                 }
 
@@ -687,6 +714,7 @@ namespace BetterKingdom.Collectors
                         smartRecruitmentEnabled ? 0 : allOutstandingTools,
                         shopMaxItems, associatedDroppables, bankCoins, reserve, price);
                 int selectedShopInstanceId = SafeInstanceId(shop);
+                _hudBlockingStatus = null;
                 SetSummary("ShopFound", "YES (" + shopTag + ", instanceId=" + selectedShopInstanceId + ")");
                 Smoke("SMOKE-015", "PASS", "Selected shop=" + shopTag + "; instanceId=" + selectedShopInstanceId + ".");
                 SetSummary("NextPurchase", plan.Kind + " (round-robin; unreserved Peasants=" + unreservedPeasants +
@@ -725,6 +753,21 @@ namespace BetterKingdom.Collectors
         private static void RecordSkippedShop(ref string details, string shop, string reason)
         {
             details = (details == null ? "" : details + " | ") + shop + ": " + reason;
+        }
+
+        [HideFromIl2Cpp]
+        private static string ClassifySkippedShopReasons(string details)
+        {
+            string value = details ?? string.Empty;
+            if (value.IndexOf("PRICE_EXCEEDS_SPENDABLE_BANK", StringComparison.Ordinal) >= 0) return "INSUFFICIENT_BANK_FUNDS";
+            if (value.IndexOf("SHOP_BUSY", StringComparison.Ordinal) >= 0) return "SHOP_BUSY";
+            if (value.IndexOf("SHOP_FULL", StringComparison.Ordinal) >= 0) return "SHOP_FULL";
+            if (value.IndexOf("NO_ELIGIBLE_NATIVE_SHOP", StringComparison.Ordinal) >= 0 ||
+                value.IndexOf("SHOP_TAG_TYPE_MISMATCH", StringComparison.Ordinal) >= 0 ||
+                value.IndexOf("SHOP_COMPONENT_MISSING", StringComparison.Ordinal) >= 0 ||
+                value.IndexOf("BAKERY_BINDING", StringComparison.Ordinal) >= 0) return "SHOP_NOT_FOUND";
+            if (value.IndexOf("SHOP_UNDER_CONSTRUCTION", StringComparison.Ordinal) >= 0) return "SHOP_UNDER_CONSTRUCTION";
+            return "SHOP_UNAVAILABLE";
         }
 
         private bool TryLoadLedger(int island, int day, out int spentToday)
@@ -852,6 +895,7 @@ namespace BetterKingdom.Collectors
             int matchingNativeCount = 0;
             int availableCount = 0;
             int busyCount = 0;
+            int fullCount = 0;
             string bakeryIssue = null;
             PayableShop firstBakeryCandidate = null;
             int firstBakeryCandidateId = 0;
@@ -877,23 +921,36 @@ namespace BetterKingdom.Collectors
 
                     component = "GameObject";
                     method = "CompareTag";
-                    if (!owner.CompareTag(nativeTag)) continue;
+                    if (!bakeryShop && !owner.CompareTag(nativeTag)) continue;
 
-                    component = "ShopTag";
-                    method = "GetComponent<ShopTag>";
-                    ShopTag tag = owner.GetComponent<ShopTag>();
-                    if (tag == null)
+                    if (!bakeryShop)
                     {
-                        reason = "SHOP_COMPONENT_MISSING: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" + instanceId;
-                        if (!bakeryShop) return false;
-                        continue;
+                        component = "ShopTag";
+                        method = "GetComponent<ShopTag>";
+                        ShopTag tag = owner.GetComponent<ShopTag>();
+                        if (tag == null)
+                        {
+                            reason = "SHOP_COMPONENT_MISSING: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" + instanceId;
+                            return false;
+                        }
+                        if (tag.type != type)
+                        {
+                            reason = "SHOP_TAG_TYPE_MISMATCH: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" +
+                                instanceId + "; GameObject tag=" + nativeTag + "; ShopTag.type=" + tag.type + "; expected=" + type;
+                            return false;
+                        }
                     }
-                    if (tag.type != type)
+                    else
                     {
-                        reason = "SHOP_TAG_TYPE_MISMATCH: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" +
-                            instanceId + "; GameObject tag=" + nativeTag + "; ShopTag.type=" + tag.type + "; expected=" + type;
-                        if (!bakeryShop) return false;
-                        continue;
+                        Baker baker = owner.GetComponent<Baker>();
+                        if (baker == null) continue;
+                        if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop boundShop, out string bindingReason) ||
+                            SafeInstanceId(boundShop) != instanceId)
+                        {
+                            bakeryIssue = "BAKERY_BINDING_INVALID: component=Baker._shop; method=TryResolveBoundShop; phase=shop-selection; instanceId=" +
+                                instanceId + "; " + (bindingReason ?? "bound shop identity does not match the candidate PayableShop");
+                            continue;
+                        }
                     }
 
                     component = bakeryShop ? "Baker/PayableShop.itemPrefab" : "PayableShop.itemPrefab";
@@ -908,8 +965,14 @@ namespace BetterKingdom.Collectors
                         if (!bakeryShop) return false;
                         continue;
                     }
-                    if (bakeryShop && (!BakeryPricePolicy.TrySetBreadPrice(shop, out _) ||
-                        shop.Currency != CurrencyType.Coins || shop.Price != 1)) continue;
+                    if (bakeryShop && (!BakeryPricePolicy.TrySetBreadPrice(shop, out string breadPriceReason) ||
+                        shop.Currency != CurrencyType.Coins || shop.Price != 1))
+                    {
+                        bakeryIssue = "BAKERY_PRICE_INVALID: " + (breadPriceReason ??
+                            (shop.Currency != CurrencyType.Coins ? "native currency is " + shop.Currency : "native bread price is " + shop.Price));
+                        reason = bakeryIssue;
+                        continue;
+                    }
 
                     component = "PayableShop._workableBuilding";
                     method = "UnderConstruction";
@@ -918,6 +981,7 @@ namespace BetterKingdom.Collectors
                     {
                         reason = "SHOP_UNDER_CONSTRUCTION: component=PayableShop; method=UnderConstruction; phase=shop-selection; instanceId=" + instanceId;
                         if (!bakeryShop) return false;
+                        bakeryIssue = reason;
                         continue;
                     }
 
@@ -927,6 +991,7 @@ namespace BetterKingdom.Collectors
                     if (HasHumanTransaction(shop))
                     {
                         busyCount++;
+                        if (bakeryShop) bakeryIssue = "SHOP_BUSY: native Bakery has a human transaction in progress; instanceId=" + instanceId;
                         continue;
                     }
 
@@ -934,7 +999,13 @@ namespace BetterKingdom.Collectors
                     {
                         if (!TryGetPlanningShopStock(shop, out _, out int breadStock, out string stockReason))
                         { reason = "BAKERY_STOCK_UNKNOWN: " + stockReason; continue; }
-                        if (AutoBankerRules.GetAvailableShopSlots(shop.maxItems, breadStock) <= 0) continue;
+                        if (AutoBankerRules.GetAvailableShopSlots(shop.maxItems, breadStock) <= 0)
+                        {
+                            fullCount++;
+                            bakeryIssue = "SHOP_FULL: native Bakery bread stock=" + breadStock + "; capacity=" + shop.maxItems;
+                            reason = bakeryIssue;
+                            continue;
+                        }
                     }
 
                     if (bakeryShop)
@@ -984,8 +1055,15 @@ namespace BetterKingdom.Collectors
                 ? "SHOP_AMBIGUOUS: multiple active native " + type + " shops are eligible; selection is unsafe"
                 : busyCount > 0
                     ? "SHOP_BUSY: matching native " + type + " shop has a human transaction in progress"
-                    : "NO_ELIGIBLE_NATIVE_SHOP: no active native " + type + " shop in the active scene passed tag, ShopTag, prefab, and stock-capacity validation; matchingNativeCount=" + matchingNativeCount;
-            if (bakeryIssue != null) reason += "; BakeryValidation=" + bakeryIssue;
+                    : bakeryShop && fullCount > 0
+                        ? "SHOP_FULL: all active native Bakeries have no free bread slots; fullCount=" + fullCount
+                        : bakeryShop && bakeryIssue != null
+                            ? bakeryIssue
+                            : "NO_ELIGIBLE_NATIVE_SHOP: no active native " + type + " shop in the active scene passed " +
+                                (bakeryShop ? "Baker._shop, bread-prefab, and stock-capacity validation" : "tag, ShopTag, tool-prefab, and stock-capacity validation") +
+                                "; matchingNativeCount=" + matchingNativeCount;
+            if (bakeryIssue != null && reason.IndexOf(bakeryIssue, StringComparison.Ordinal) < 0)
+                reason += "; BakeryValidation=" + bakeryIssue;
             return false;
         }
 
@@ -1053,9 +1131,10 @@ namespace BetterKingdom.Collectors
                     if (!scene.IsValid() || !scene.isLoaded || scene.handle != activeScene.handle) continue;
                     Baker baker = shop.GetComponent<Baker>();
                     if (baker == null) continue;
-                    ShopTag tag = shop.GetComponent<ShopTag>();
-                    if (tag == null || tag.type != PayableShop.ShopType.ShopArtisan)
-                    { reason = "an active Baker has no matching native ShopArtisan ShopTag"; return false; }
+                    if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop boundShop, out string bindingReason))
+                    { reason = "native Baker-to-PayableShop binding is unavailable: " + bindingReason; return false; }
+                    if (SafeInstanceId(boundShop) != SafeInstanceId(shop))
+                    { reason = "active PayableShop does not match the native Baker._shop reference"; return false; }
                     WorkableBuilding building = GameAccess.Read<WorkableBuilding>(shop, "_workableBuilding");
                     if (building != null && building.UnderConstruction) continue;
                     if (shop.maxItems <= 0)
@@ -1909,7 +1988,7 @@ namespace BetterKingdom.Collectors
         }
 
         [HideFromIl2Cpp]
-        private static void LogNativeShopDiscovery()
+        private void LogNativeShopDiscovery()
         {
             try
             {
@@ -1958,7 +2037,37 @@ namespace BetterKingdom.Collectors
                         " CanPay=UNKNOWN(until transaction)");
                 }
 
-                string found = "ShopScythe=" + scythes + "; ShopHammer=" + hammers + "; ShopBow=" + bows +
+                int bakeries = 0;
+                var bakers = UnityObjectScanCache.FindObjects<Baker>(PerformanceSubsystem.AutoBanker);
+                if (bakers == null) details.Add("BakeryScan=UNKNOWN");
+                else
+                {
+                    Scene activeScene = SceneManager.GetActiveScene();
+                    for (int i = 0; i < bakers.Length; i++)
+                    {
+                        Baker baker = bakers[i] == null ? null : bakers[i].TryCast<Baker>();
+                        if (baker == null || baker.gameObject == null || !baker.isActiveAndEnabled || !baker.gameObject.activeInHierarchy) continue;
+                        Scene bakerScene = baker.gameObject.scene;
+                        if (!activeScene.IsValid() || !activeScene.isLoaded || !bakerScene.IsValid() ||
+                            !bakerScene.isLoaded || bakerScene.handle != activeScene.handle) continue;
+                        if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop bakeryShop, out string bindingReason))
+                        {
+                            details.Add("BakeryBinding=INVALID (Baker id=" + SafeInstanceId(baker) + "; " + bindingReason + ")");
+                            continue;
+                        }
+                        int breadStock, associatedBread;
+                        string stock = TryGetPlanningShopStock(bakeryShop, out breadStock, out associatedBread, out string stockReason)
+                            ? breadStock + "/" + bakeryShop.maxItems + "; slots=" + AutoBankerRules.GetAvailableShopSlots(bakeryShop.maxItems, associatedBread)
+                            : "UNKNOWN(" + stockReason + ")";
+                        bool busy = HasHumanTransaction(bakeryShop);
+                        bakeries++;
+                        details.Add("Bakery.Baker._shop id=" + SafeInstanceId(bakeryShop) + " active=" + bakeryShop.isActiveAndEnabled +
+                            "/" + bakeryShop.gameObject.activeInHierarchy + " busy=" + busy + " stock=" + stock +
+                            " price=" + bakeryShop.Price + " " + bakeryShop.Currency + " maxBeggars=" + baker.maxBeggars);
+                    }
+                }
+
+                string found = "ShopScythe=" + scythes + "; ShopHammer=" + hammers + "; ShopBow=" + bows + "; Bakeries=" + bakeries +
                     (details.Count == 0 ? "; no matching active PayableShop instances found" : "; " + string.Join(" | ", details.ToArray()));
                 SetSummary("ShopFound", found);
                 Smoke("SMOKE-015", "PASS", "Unity PayableShop discovery completed; " + found + ".");
@@ -2196,7 +2305,7 @@ namespace BetterKingdom.Collectors
         {
             if (_batchActive && string.IsNullOrEmpty(_batchStopReason))
                 _batchStopReason = GetBatchStopReason(reasonCode);
-            _hudBlockingStatus = ShouldShowHudBlock(reasonCode) ? reasonCode : null;
+            _hudBlockingStatus = ShouldShowHudBlock(reasonCode) ? GetHudBlockLabel(reasonCode, reason) : null;
             string block = reasonCode + ": " + reason;
             SetSummary("BlockingReason", block);
             SetSummary("CanPurchase", "NO");
@@ -2219,6 +2328,65 @@ namespace BetterKingdom.Collectors
                 default:
                     return true;
             }
+        }
+
+        [HideFromIl2Cpp]
+        private static string GetHudBlockLabel(string code, string reason)
+        {
+            if (string.Equals(code, "TARGETS_MET", StringComparison.Ordinal) ||
+                string.Equals(code, "TARGETS MET", StringComparison.Ordinal)) return "TARGETS MET";
+            if (!string.IsNullOrEmpty(reason) &&
+                (reason.IndexOf("ShopBow:", StringComparison.Ordinal) >= 0 ||
+                 reason.IndexOf("ShopHammer:", StringComparison.Ordinal) >= 0 ||
+                 reason.IndexOf("ShopScythe:", StringComparison.Ordinal) >= 0 ||
+                 reason.IndexOf("ShopArtisan:", StringComparison.Ordinal) >= 0))
+                return CompactShopBlockers(reason);
+            switch (code ?? string.Empty)
+            {
+                case "NO_AVAILABLE_PEASANTS":
+                    if (!string.IsNullOrEmpty(reason) && reason.IndexOf("no active native Baker", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "NO PEASANTS / NO BAKERY";
+                    if (!string.IsNullOrEmpty(reason) && reason.IndexOf("Bakery stock is full", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "NO PEASANTS / BAKERY FULL";
+                    return "NO FREE PEASANTS";
+                case "INSUFFICIENT_BANK_FUNDS":
+                case "INSUFFICIENT_BANK_RESERVE": return "BANK BELOW PRICE";
+                case "SHOP_FULL": return "STOCK FULL";
+                case "SHOP_BUSY": return "SHOP BUSY";
+                case "SHOP_NOT_FOUND": return "NO NATIVE SHOP";
+                case "SHOP_UNDER_CONSTRUCTION": return "SHOP BUILDING";
+                case "BAKERY_UNKNOWN": return "BAKERY UNKNOWN";
+                case "SHOP_UNAVAILABLE":
+                    if (!string.IsNullOrEmpty(reason) && reason.IndexOf("also waiting for free Peasants", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "NO PEASANTS / BAKERY UNKNOWN";
+                    return !string.IsNullOrEmpty(reason) && reason.IndexOf("Bakery", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "BAKERY UNAVAILABLE" : "SHOP UNAVAILABLE";
+                case "TRANSACTION_PENDING": return "PAYMENT PENDING";
+                default: return code;
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private static string CompactShopBlockers(string details)
+        {
+            string[] entries = (details ?? string.Empty).Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries);
+            var labels = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < entries.Length && labels.Count < 3; i++)
+            {
+                int separator = entries[i].IndexOf(':');
+                if (separator <= 0) continue;
+                string shop = entries[i].Substring(0, separator).Trim();
+                if (shop.StartsWith("Shop", StringComparison.Ordinal)) shop = shop.Substring(4);
+                string detail = entries[i].Substring(separator + 1);
+                string state = detail.IndexOf("PRICE_EXCEEDS_SPENDABLE_BANK", StringComparison.Ordinal) >= 0 ? "FUNDS" :
+                    detail.IndexOf("SHOP_BUSY", StringComparison.Ordinal) >= 0 ? "BUSY" :
+                    detail.IndexOf("SHOP_FULL", StringComparison.Ordinal) >= 0 ? "FULL" :
+                    detail.IndexOf("SHOP_UNDER_CONSTRUCTION", StringComparison.Ordinal) >= 0 ? "BUILDING" :
+                    detail.IndexOf("NO_ELIGIBLE_NATIVE_SHOP", StringComparison.Ordinal) >= 0 ? "NO SHOP" :
+                    detail.IndexOf("BAKERY_", StringComparison.Ordinal) >= 0 ? "BAKERY?" : "UNAVAILABLE";
+                labels.Add(shop + " " + state);
+            }
+            return labels.Count == 0 ? "SHOP UNAVAILABLE" : string.Join(" / ", labels.ToArray());
         }
 
         private static void LogInfo(string message)

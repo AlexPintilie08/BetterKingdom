@@ -6,9 +6,32 @@ namespace BetterKingdom.Collectors
     internal static class BakeryPricePolicy
     {
         private static bool _reportedInvalidCurrency;
+        private static bool _reportedBindingFailure;
 
         internal static bool IsNativeBakery(PayableShop shop)
         { return shop != null && shop.GetComponent<Baker>() != null; }
+
+        internal static bool TryResolveBoundShop(Baker baker, out PayableShop shop, out string reason)
+        {
+            shop = null;
+            reason = null;
+            if (baker == null) { reason = "native Baker component is unavailable"; return false; }
+            try
+            {
+                PayableShop bound = GameAccess.Read<PayableShop>(baker, "_shop");
+                if (bound == null) { reason = "Baker._shop is not initialized"; return false; }
+                PayableShop attached = baker.GetComponent<PayableShop>();
+                if (attached == null || attached.GetInstanceID() != bound.GetInstanceID())
+                { reason = "Baker._shop does not resolve to the PayableShop attached to its native Bakery"; return false; }
+                shop = bound;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "Baker._shop read failed: " + ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
 
         internal static bool TrySetBreadPrice(PayableShop shop, out string reason)
         {
@@ -28,22 +51,30 @@ namespace BetterKingdom.Collectors
             return shop.Price == 1;
         }
 
-        internal static void Reset() { _reportedInvalidCurrency = false; }
+        internal static void ReportBindingFailure(string phase, string reason)
+        {
+            if (_reportedBindingFailure) return;
+            _reportedBindingFailure = true;
+            Plugin.LogSource?.LogWarning("Bakery binding was not ready during " + phase + "; native Bakery price was deferred: " + reason + ".");
+        }
+
+        internal static void Reset() { _reportedInvalidCurrency = false; _reportedBindingFailure = false; }
     }
 
-    [HarmonyPatch(typeof(Baker), "Awake")]
-    internal static class BakeryAwakePricePatch
+    [HarmonyPatch(typeof(Baker), "Start")]
+    internal static class BakeryStartPricePatch
     {
         [HarmonyPostfix]
         private static void Postfix(Baker __instance)
         {
             try
             {
-                PayableShop shop = GameAccess.Read<PayableShop>(__instance, "_shop");
-                if (shop != null && !BakeryPricePolicy.TrySetBreadPrice(shop, out string reason))
-                    Plugin.LogSource?.LogWarning("Bakery integration left the native price unchanged: " + reason + ".");
+                if (!BakeryPricePolicy.TryResolveBoundShop(__instance, out PayableShop shop, out string bindingReason))
+                { BakeryPricePolicy.ReportBindingFailure("Baker.Start", bindingReason); return; }
+                if (!BakeryPricePolicy.TrySetBreadPrice(shop, out string reason))
+                    Plugin.LogSource?.LogWarning("Bakery integration left the native price unchanged after native Start: " + reason + ".");
             }
-            catch (Exception ex) { Plugin.LogSource?.LogWarning("Bakery price initialization skipped: " + ex.GetType().Name + ": " + ex.Message); }
+            catch (Exception ex) { Plugin.LogSource?.LogWarning("Bakery price initialization skipped after native Start: " + ex.GetType().Name + ": " + ex.Message); }
         }
     }
 

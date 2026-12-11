@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.1.0")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.2.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -38,6 +38,8 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<float> AutomationInterval;
         internal static ConfigEntry<string> CampaignKey;
         internal static ConfigEntry<bool> EnableIntegratedDayClock, IntegratedDayClockVisible;
+        internal static ConfigEntry<bool> EnableFastTime;
+        internal static ConfigEntry<KeyboardShortcut> FastTimeKey;
         internal static ConfigEntry<bool> EnableWorkerSpeedTuning, EnableGeographicWorkerDistribution;
         internal static ConfigEntry<float> WorkerRunSpeedMultiplier, WorkerWorkTimeMultiplier;
         internal static ConfigEntry<float> WorkerDistributionRefreshSeconds, WorkerMinimumRelocationDistance;
@@ -87,8 +89,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.1.0-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.1.0-alpha.1 (metadata 2.1.0).", true);
+                SmokeLog.StartSession("2.2.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.2.0-alpha.1 (metadata 2.2.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -138,6 +140,10 @@ namespace BetterKingdom.Collectors
                 "Render Better Kingdom's guarded native day/time/season clock; suppressed while the original DayClock plugin is loaded.");
             IntegratedDayClockVisible = Config.Bind("DayClock", "Visible", true,
                 "Show the integrated lower-right DayClock during playable gameplay.");
+            EnableFastTime = Config.Bind("FastTime", "EnableFastTime", true,
+                "Allow the configurable Fast Time shortcut to cycle native single-player simulation speed through 1x, 2x, and 5x; the game always starts at normal speed and the rate is never saved.");
+            FastTimeKey = Config.Bind("FastTime", "FastTimeKey", new KeyboardShortcut(KeyCode.T),
+                "Cycle native single-player simulation speed through 1x, 2x, and 5x. Ignored in menus, pauses, transitions, or online/co-op sessions.");
 
             EnableWorkerSpeedTuning = Config.Bind("Workers", "EnableSpeedTuning", true,
                 "Apply configurable run-speed and work-time multipliers to native Workers only; legacy FasterWorker assembly suppresses this hook.");
@@ -290,7 +296,7 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.0.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
+            Log.LogInfo("Better Kingdom 2.2.0-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
                     ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
@@ -310,7 +316,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.0.0-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.2.0-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
@@ -388,6 +394,8 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Greed diagnostic state cleanup failed: " + ex.GetType().Name); }
             try { RuntimePerformanceDiagnostics.Reset(); }
             catch (Exception ex) { Log.LogWarning("Performance diagnostics cleanup failed: " + ex.GetType().Name); }
+            try { FastTimeController.Reset(); }
+            catch (Exception ex) { Log.LogWarning("Fast Time cleanup failed: " + ex.GetType().Name); }
             try { UnityObjectScanCache.Invalidate(); }
             catch (Exception ex) { Log.LogWarning("Unity object scan cache cleanup failed: " + ex.GetType().Name); }
             try { if (Harmony != null) Harmony.UnpatchSelf(); }

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.2.0-alpha.1 — 2026-12-11
+
+### Fixed
+
+- AutoBuy now resolves a native Bakery through the active `Baker._shop` reference. The prior check required `ShopTag.type == ShopArtisan`, which the local Baker object does not expose; SmartRecruitment therefore marked Bakery demand unknown. With six free Peasants and a reserve of ten, tool purchases were correctly gated, but the missing Bakery demand left no plan and the HUD incorrectly collapsed the result to `SHOP_UNAVAILABLE`.
+- Bakery stock, capacity, busy state, price and the exact native binding are reported independently. The one-coin bread policy now runs after native `Baker.Start` initializes `_shop`, instead of logging a null reference from `Awake`.
+- AutoBuy's HUD distinguishes store absence, full stock, busy transactions, bank balance below the price, lack of free Peasants and `TARGETS MET`. The native reserve, shop stock limits, population checks, transaction ledger and serialized native payment remain intact. Day/night and winter farm-plot behavior remain native.
+
+### Added
+
+- Fast Time binds `EnableFastTime = true` and `FastTimeKey = T`. Offline single-player gameplay cycles 1× → 2× → 5× → 1× using `Time.timeScale`; the rate resets at 1× for startup, pause/menu, transitions, island changes, gameplay exit, multiplayer and plugin unload. No Director fields, campaign day or save data are changed.
+- The active multiplier is appended to the integrated DayClock. AutoBuy, AutoDeposit and NPC Banking retain their unscaled cadence; native world time, Baker timers, BeggarCamp waits, movement and physics continue on scaled Unity time.
+- The maximum is 5×. At 10×, Unity's fixed-step physics work would rise in proportion to simulation speed; the local target's active world can include a substantial NPC population, and there is no gameplay performance measurement to justify that load.
+
+### Validation
+
+- Static inspection of the local Assembly-CSharp found no native `KeyCode.T` binding; it found only debug keys P/O/numbers and Ctrl+F12. Shipped Unity assets did not expose a serialized Rewired keyboard map, so a user-customized Rewired binding can still conflict; `FastTimeKey` remains configurable.
+- No game launch, automated tests, harness, smoke run, gameplay, save change or Unity asset change was performed. The installed build awaits the user's manual validation.
+
 ## Unreleased — 2026-12-11
 
 ### Smart recruitment and population

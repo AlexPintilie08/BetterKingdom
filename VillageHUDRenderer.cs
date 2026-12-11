@@ -520,7 +520,9 @@ namespace BetterKingdom.Collectors
             if (_automationState == state && string.Equals(_automationBlockCode, blockCode, StringComparison.Ordinal)) return;
             _automationState = state;
             _automationBlockCode = blockCode;
-            _automationLine = "AutoBuy " + (blockCode != null ? "BLOCKED " + blockCode : autoBuy ? testMode ? "TEST" : "ON" : "OFF") +
+            string autoBuyStatus = blockCode == "TARGETS MET" ? "TARGETS MET" :
+                blockCode != null ? "BLOCKED " + blockCode : autoBuy ? testMode ? "TEST" : "ON" : "OFF";
+            _automationLine = "AutoBuy " + autoBuyStatus +
                 " · Deposit " + (autoDeposit ? "ON" : "OFF");
         }
 

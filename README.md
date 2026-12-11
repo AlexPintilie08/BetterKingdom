@@ -1,6 +1,6 @@
-# Better Kingdom 2.1.0-alpha.1
+# Better Kingdom 2.2.0-alpha.1
 
-This alpha continues the v1.9.63 source baseline on `macos-port`. BepInEx metadata uses the valid numeric version `2.1.0`; the package label is `2.1.0-alpha.1`. The local Steam target is Kingdom Two Crowns 2.5.2, build `27257709`, Unity `6000.3.8f1`, Mono on Apple Silicon. See [MACOS_PORT.md](MACOS_PORT.md) for the current build and validation state.
+This alpha continues the v1.9.63 source baseline on `macos-port`. BepInEx metadata uses the valid numeric version `2.2.0`; the package label is `2.2.0-alpha.1`. The local Steam target is Kingdom Two Crowns 2.5.2, build `27257709`, Unity `6000.3.8f1`, Mono on Apple Silicon. See [MACOS_PORT.md](MACOS_PORT.md) for the current build and validation state.
 
 Standalone BepInEx plugin for Kingdom Two Crowns. The Windows build targets BepInEx 6 IL2CPP and .NET 6; the experimental macOS alpha targets BepInEx 5 Mono and .NET Standard 2.1. Both use Harmony and have no compile-time dependency on another mod's DLL.
 
@@ -11,8 +11,8 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | System | Current status |
 |---|---|
 | VillageHUD | Pixel-art renderer shows coins against the active 200/1000 threshold, bank balance, population/current target, available Peasants, population deficit, Bakery stock, recruitment state and tools, Farmers / plots, Builders / 100, independent and Knight-attached Archers, and concise AutoBuy blockers. Layout still needs in-game review. |
-| DayClock | Guarded integrated clock renderer is included and config-gated. It waits for a playable kingdom and suppresses itself when the inspected original DayClock plugin is present. |
-| AutoBanker | Round-robin AutoBuy uses native Scythe, Hammer, Bow and Bakery shops. Smart recruitment targets usable farm plots, 100 Builders, the configured independent Archer cap, native Knight escort capacity, current Knights and a configurable reserve of 10 idle Peasants. The native `Kingdom.characters` registry supplies the island-local population count. Bakery bread demand is shared across active shops and subtracts existing bread plus Beggars already eating; one bread costs one coin and purchases preserve the 200-coin bank reserve. New automatic Bakery assignments stop at the population target; direct coin recruitment and natural camp spawning remain native. Invalid population, bread, shop or authority state fails closed. Transactions remain native, serial and ledger-backed. AutoBanker purchases default to disabled. |
+| DayClock and Fast Time | Guarded integrated clock suppresses itself when the original DayClock plugin is present and shows the active simulation multiplier. Configurable T cycles native offline time through 1×, 2× and 5×; it resets on pause/menu, transition, island change, multiplayer or gameplay exit, and never saves the speed. 10× is capped because the Unity fixed-step physics load rises with simulation scale. |
+| AutoBanker | Round-robin AutoBuy uses native Scythe, Hammer, Bow and Bakery shops. Bakery identity is resolved through the native `Baker._shop` reference, not `ShopTag`; the HUD distinguishes missing, full, busy, unaffordable, Peasant-gated and covered demand states. Smart recruitment targets usable farm plots, 100 Builders, the configured independent Archer cap, native Knight escort capacity, current Knights and a configurable reserve of 10 idle Peasants. The native `Kingdom.characters` registry supplies the island-local population count. Bakery bread demand is shared across active shops and subtracts existing bread plus Beggars already eating; one bread costs one coin and purchases preserve the 200-coin bank reserve. New automatic Bakery assignments stop at the population target; direct coin recruitment and natural camp spawning remain native. Invalid population, bread, shop or authority state fails closed. Transactions remain native, serial and ledger-backed. AutoBanker purchases default to disabled. |
 | AutoBanker baseline runtime evidence | The 2026-11-28 v1.9.63 BepInEx log contains 102 confirmed purchases and exact bank/wallet reconciliation. It predates this alpha's no-ceiling rules and is historical baseline evidence only; it does not validate the current code. |
 | Compact Archer wall defense | Included and enabled by the current installation. The Harmony integration normalizes independent defensive Archer guard depth at the native assignment source and uses cached solid-wall geometry. Knight escorts, towers and other roles are filtered. Native shooting and projectile collision remain in control. Runtime summaries exist; convergence and combat quality are gameplay-dependent. |
 | Smart Archer target selection | Existing shot-time selector remains opt-in and disabled by default. It does not provide the requested health/damage-aware threat coordinator or projectile-in-flight accounting. |
@@ -27,7 +27,13 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 | Economy audio | Currency transfers do not call native pickup/drop/payment audio. AutoBuy uses native `PayableShop.Pay()` and its `OnBuy` animator but bypasses `Payable.PerformPay()` / `soundOnPay`. No audio suppression is installed without a demonstrated repeated source; animation-embedded events and live `AudioSource` count still need in-game inspection. |
 | FPS cap | Not included. Better Kingdom does not set Application.targetFrameRate or QualitySettings.vSyncCount and does not install an F10 cap handler. The opt-in profiler is diagnostic only. |
 | Collector system | Collector AI, shop, bag, economy, NPC, graphics and persistence files remain in the source tree, but are excluded from the main project's explicit Compile list. The integrated shop and standalone prototype are not active features of this DLL. Collector recruitment, purchases, collection and Banker deposits are not provided by v1.9.63. |
-| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The 2.1.0-alpha.1 Release DLL compiles with zero warnings and errors against the local game. No game launch, tests or gameplay validation were run for this update. |
+| macOS | `macos-port` targets BepInEx 5.4.23.6 and the installed Mono assemblies. The 2.2.0-alpha.1 Release DLL compiles against the local game. This update was not launched or tested in gameplay. |
+
+## 2.2 configuration additions
+
+- `FastTime.EnableFastTime = true`
+- `FastTime.FastTimeKey = T`
+- Fast Time cycles 1×, 2×, 5×, then 1×; active speed is not persisted.
 
 ## 2.1 configuration additions
 

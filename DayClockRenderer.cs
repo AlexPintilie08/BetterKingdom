@@ -100,7 +100,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 HudPanelBounds bounds = HudLayoutRules.DayClock(Screen.width, Screen.height);
-                PixelTextRenderer.DrawDayClockBlock(_text, FontSize,
+                PixelTextRenderer.DrawDayClockBlock(WithFastTimeMultiplier(_text), FontSize,
                     new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             }
             catch (Exception ex)
@@ -133,6 +133,15 @@ namespace BetterKingdom.Collectors
             _text = null;
             _island = -1;
             _kingdomId = 0;
+        }
+
+        private static string WithFastTimeMultiplier(string clockText)
+        {
+            if (string.IsNullOrEmpty(clockText)) return clockText;
+            int newline = clockText.IndexOf('\n');
+            if (newline < 0) return clockText + "  " + FastTimeController.MultiplierLabel;
+            return clockText.Substring(0, newline + 1) + clockText.Substring(newline + 1) +
+                "  " + FastTimeController.MultiplierLabel;
         }
     }
 }

@@ -24,6 +24,8 @@ namespace BetterKingdom.Collectors
 
         private void Update()
         {
+            try { FastTimeController.Tick(); }
+            catch (Exception ex) { WarnThrottled("Fast Time input/state handling skipped: " + ex.GetType().Name + "."); }
             bool walletHudRefreshNeeded = false;
             try { walletHudRefreshNeeded = AutoDeposit.TickInput(); }
             catch (Exception ex) { WarnThrottled("Wallet mode hotkey handling skipped: " + ex.GetType().Name + "."); }
@@ -178,6 +180,7 @@ namespace BetterKingdom.Collectors
 
         private void OnDestroy()
         {
+            FastTimeController.Reset();
             ResetWorldCaches();
             VillageHUDRenderer.SuspendForDiagnostics();
         }
