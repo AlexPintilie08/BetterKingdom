@@ -24,8 +24,12 @@ namespace BetterKingdom.Collectors
         internal bool TrySave(string campaignKey, AutoBankerLedger ledger, out string error)
         {
             error = null;
-            if (!TryPath(campaignKey, out string path) || ledger == null || !ledger.IsValid())
-            { error = "Invalid campaign key or AutoBanker ledger."; return false; }
+            if (!TryPath(campaignKey, out string path))
+            { error = "CAMPAIGN_KEY_INVALID: the verified campaign key contains unsupported characters or exceeds 80 characters."; return false; }
+            if (ledger == null)
+            { error = "LEDGER_INVALID: AutoBanker ledger is null."; return false; }
+            if (!ledger.TryValidate(out string validationError))
+            { error = "LEDGER_INVALID: " + validationError; return false; }
             string temp = path + ".tmp";
             string operation = "serialize sidecar";
             try
@@ -52,7 +56,8 @@ namespace BetterKingdom.Collectors
         {
             ledger = null;
             error = null;
-            if (!TryPath(campaignKey, out string path)) { error = "Invalid campaign key."; return false; }
+            if (!TryPath(campaignKey, out string path))
+            { error = "CAMPAIGN_KEY_INVALID: the verified campaign key contains unsupported characters or exceeds 80 characters."; return false; }
             string json;
             try { json = File.ReadAllText(path); }
             catch (FileNotFoundException) { error = LedgerNotFound; return false; }
@@ -61,8 +66,10 @@ namespace BetterKingdom.Collectors
             try
             {
                 ledger = LedgerJson.Deserialize(json);
-                if (ledger == null || !ledger.IsValid())
-                { ledger = null; error = "AutoBanker ledger validation failed."; return false; }
+                if (ledger == null)
+                { error = "LEDGER_INVALID: deserialized AutoBanker ledger is null."; return false; }
+                if (!ledger.TryValidate(out string validationError))
+                { ledger = null; error = "LEDGER_INVALID: " + validationError; return false; }
                 return true;
             }
             catch (Exception ex) { ledger = null; error = DescribeFailure("deserialize sidecar", ex); return false; }
@@ -227,20 +234,59 @@ namespace BetterKingdom.Collectors
 
         internal bool IsValid()
         {
-            if (SchemaVersion != 1 || DayIndex < 0 || DailySpent < 0 || PurchasesToday < 0 || PendingToken == null ||
-                IslandDays == null || IslandDays.Count > 32 || PendingIslandIndex < -1)
-                return false;
+            return TryValidate(out _);
+        }
+
+        internal bool TryValidate(out string error)
+        {
+            error = null;
+            if (SchemaVersion != 1) { error = "SchemaVersion=" + SchemaVersion + "; expected 1."; return false; }
+            if (DayIndex < 0) { error = "DayIndex is negative."; return false; }
+            if (DailySpent < 0) { error = "DailySpent is negative."; return false; }
+            if (PurchasesToday < 0) { error = "PurchasesToday is negative."; return false; }
+            if (PendingToken == null) { error = "PendingToken is null."; return false; }
+            if (IslandDays == null) { error = "IslandDays is null."; return false; }
+            if (IslandDays.Count > 32) { error = "IslandDays contains more than 32 entries."; return false; }
+            if (PendingIslandIndex < -1) { error = "PendingIslandIndex is below -1."; return false; }
             var islands = new HashSet<int>();
             foreach (AutoBankerIslandDayLedger entry in IslandDays)
-                if (entry == null || !entry.IsValid() || !islands.Add(entry.IslandIndex)) return false;
+            {
+                if (entry == null) { error = "IslandDays contains a null entry."; return false; }
+                if (!entry.TryValidate(out string entryError)) { error = "IslandDays entry is invalid: " + entryError; return false; }
+                if (!islands.Add(entry.IslandIndex)) { error = "IslandDays contains duplicate island " + entry.IslandIndex + "."; return false; }
+            }
             if (PendingAmount == 0)
-                return PendingToken.Length == 0 && PendingDay == -1 && PendingStartingBalance == 0 &&
-                    PendingStartingPlayerCoins == 0 && PendingStartingStock == 0 && PendingShopType == -1 &&
-                    PendingShopPositionX == 0f && PendingIslandIndex == -1;
-            return PendingAmount > 0 && PendingDay >= 0 && PendingStartingBalance >= PendingAmount &&
-                    PendingStartingPlayerCoins >= 0 && PendingStartingStock >= 0 && PendingShopType >= 0 && PendingShopType < 15 &&
-                !float.IsNaN(PendingShopPositionX) && !float.IsInfinity(PendingShopPositionX) &&
-                Guid.TryParse(PendingToken, out Guid token) && token != Guid.Empty;
+            {
+                if (PendingToken.Length != 0 || PendingDay != -1 || PendingStartingBalance != 0 ||
+                    PendingStartingPlayerCoins != 0 || PendingStartingStock != 0 || PendingShopType != -1 ||
+                    PendingShopPositionX != 0f || PendingIslandIndex != -1)
+                { error = "PendingAmount is zero but one or more pending transaction fields are not cleared."; return false; }
+                return true;
+            }
+            if (PendingAmount < 0) { error = "PendingAmount is negative."; return false; }
+            if (PendingDay < 0) { error = "PendingDay is negative for a reserved transaction."; return false; }
+            if (PendingStartingBalance < PendingAmount) { error = "PendingStartingBalance is below PendingAmount."; return false; }
+            if (PendingStartingPlayerCoins < 0) { error = "PendingStartingPlayerCoins is negative."; return false; }
+            if (PendingStartingStock < 0) { error = "PendingStartingStock is negative."; return false; }
+            if (PendingIslandIndex < 0) { error = "PendingIslandIndex is missing for a reserved transaction."; return false; }
+            if (float.IsNaN(PendingShopPositionX) || float.IsInfinity(PendingShopPositionX))
+            { error = "PendingShopPositionX is not finite."; return false; }
+            if (!Guid.TryParse(PendingToken, out Guid token) || token == Guid.Empty)
+            { error = "PendingToken is not a non-empty GUID."; return false; }
+            PayableShop.ShopType shopType = (PayableShop.ShopType)PendingShopType;
+            if (!Enum.IsDefined(typeof(PayableShop.ShopType), shopType) || shopType == PayableShop.ShopType.Total)
+            {
+                error = "PendingShopType=" + PendingShopType + " is not a purchasable PayableShop.ShopType.";
+                return false;
+            }
+            if (shopType != PayableShop.ShopType.Scythe && shopType != PayableShop.ShopType.Hammer &&
+                shopType != PayableShop.ShopType.Bow && shopType != PayableShop.ShopType.ShopArtisan)
+            {
+                error = "PendingShopType=" + PendingShopType + " (" + shopType +
+                    ") is valid in the game enum but unsupported by Better Kingdom's AutoBanker purchase coordinator.";
+                return false;
+            }
+            return true;
         }
 
         internal void ClearPending()
@@ -266,8 +312,17 @@ namespace BetterKingdom.Collectors
 
         internal bool IsValid()
         {
-            return IslandIndex >= 0 && DayIndex >= 0 && DailySpent >= 0 &&
-                PurchasesToday >= 0;
+            return TryValidate(out _);
+        }
+
+        internal bool TryValidate(out string error)
+        {
+            if (IslandIndex < 0) { error = "IslandIndex is negative."; return false; }
+            if (DayIndex < 0) { error = "DayIndex is negative."; return false; }
+            if (DailySpent < 0) { error = "DailySpent is negative."; return false; }
+            if (PurchasesToday < 0) { error = "PurchasesToday is negative."; return false; }
+            error = null;
+            return true;
         }
     }
 }

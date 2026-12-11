@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Fixed a persistence-validation regression that rejected Bakery reservations before payment. The previous validator hardcoded `PendingShopType < 15`, while the installed game's `ShopArtisan` value is 15. Validation now uses the installed `PayableShop.ShopType` enum and allows only AutoBanker's supported Scythe, Hammer, Bow and Bakery shop types.
+- AutoBuy now reports campaign identity, ledger validation/deserialization, read, serialization and write failures separately. Repeated persistence diagnostics are throttled. Reversible pre-Pay cleanup and fully confirmed transaction commits retry their ledger write in memory while the durable reservation remains intact; AutoBuy resumes only after that write succeeds. Existing or ambiguous pending transactions are never cleared automatically.
+- Campaign identity resolution reports the specific missing slot, campaign object, start identifier or storage configuration. Newtonsoft.Json and the existing atomic temporary-file + `File.Replace`/`File.Move` flow are unchanged.
+
 - AutoBuy now resolves a native Bakery through the active `Baker._shop` reference. The prior check required `ShopTag.type == ShopArtisan`, which the local Baker object does not expose; SmartRecruitment therefore marked Bakery demand unknown. With six free Peasants and a reserve of ten, tool purchases were correctly gated, but the missing Bakery demand left no plan and the HUD incorrectly collapsed the result to `SHOP_UNAVAILABLE`.
 - Bakery stock, capacity, busy state, price and the exact native binding are reported independently. The one-coin bread policy now runs after native `Baker.Start` initializes `_shop`, instead of logging a null reference from `Awake`.
 - AutoBuy's HUD distinguishes store absence, full stock, busy transactions, bank balance below the price, lack of free Peasants and `TARGETS MET`. The native reserve, shop stock limits, population checks, transaction ledger and serialized native payment remain intact. Day/night and winter farm-plot behavior remain native.
@@ -17,7 +21,10 @@
 ### Validation
 
 - Static inspection of the local Assembly-CSharp found no native `KeyCode.T` binding; it found only debug keys P/O/numbers and Ctrl+F12. Shipped Unity assets did not expose a serialized Rewired keyboard map, so a user-customized Rewired binding can still conflict; `FastTimeKey` remains configurable.
-- No game launch, automated tests, harness, smoke run, gameplay, save change or Unity asset change was performed. The installed build awaits the user's manual validation.
+- Latest BepInEx/Unity logs showed the old `Invalid campaign key or AutoBanker ledger.` warning during Bakery reservation, followed by confirmed Hammer and Bow purchases with exact Bank debits (282→279→277) and unchanged 200-coin player wallet. Both campaign sidecars were valid schema 1 with cleared pending fields. No Unity persistence exception, JSON error, or permission denial was recorded.
+- Release macOS compilation succeeded with zero warnings and zero errors. The installed DLL matches `/tmp/betterkingdom-persistence-regression-release/BetterKingdom.dll` at SHA-256 `eb18257b6a212090a208b0a4dfa0f52df75c78465fe8a2d67d37e3c64986b388`.
+- The closed game received only the new Better Kingdom DLL. The active config and dependency manifest were preserved; exactly one plugin DLL is active. Persistent pre-install backup and [restore script](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.2.0-alpha.1-before-persistence-regression-fix-20261211/restore.sh>) are available.
+- No game launch, automated tests, harness, smoke run or gameplay was performed; saves and Unity assets were not changed. The new runtime recovery behavior awaits manual in-game validation.
 
 ## Unreleased — 2026-12-11
 

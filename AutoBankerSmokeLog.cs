@@ -295,6 +295,14 @@ namespace BetterKingdom.Collectors
             if (text.IndexOf("TRANSACTION_PENDING", StringComparison.OrdinalIgnoreCase) >= 0) return "TRANSACTION_PENDING";
             if (text.IndexOf("PAYMENT_FAILED", StringComparison.OrdinalIgnoreCase) >= 0) return "PAYMENT_FAILED";
             if (text.IndexOf("PURCHASE_CONFIRMED", StringComparison.OrdinalIgnoreCase) >= 0) return "PURCHASE_CONFIRMED";
+            if (text.IndexOf("LEDGER_INVALID", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_LEDGER_INVALID";
+            if (text.IndexOf("deserialize sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_LEDGER_DESERIALIZATION_FAILED";
+            if (text.IndexOf("read sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_READ_FAILED";
+            if (text.IndexOf("commit sidecar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("write temporary sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_WRITE_FAILED";
+            if (text.IndexOf("serialize sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_SERIALIZATION_FAILED";
+            if (text.IndexOf("CAMPAIGN_IDENTITY_UNAVAILABLE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("CAMPAIGN_KEY_INVALID", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_CAMPAIGN_UNAVAILABLE";
             if (text.IndexOf("WorldNotReady", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("Managers.Inst is unavailable", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("Kingdom is unavailable", StringComparison.OrdinalIgnoreCase) >= 0) return "WORLD_NOT_READY";
             if (text.IndexOf("NO_BANKER", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("Banker is unavailable", StringComparison.OrdinalIgnoreCase) >= 0) return "NO_BANKER";
             if (text.IndexOf("Banker balance read failed", StringComparison.OrdinalIgnoreCase) >= 0) return "BANK_BALANCE_READ_FAILED";

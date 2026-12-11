@@ -31,7 +31,13 @@ namespace BetterKingdom.Collectors
         private float _nextShopDiscoveryLog;
         private string _ledgerCampaignKey;
         private AutoBankerLedger _ledger;
+        private AutoBankerLedger _deferredLedgerWrite;
+        private string _deferredLedgerCampaignKey;
+        private string _deferredLedgerContext;
+        private string _deferredLedgerTransactionId;
         private string _lastPurchaseBlock;
+        private string _lastPersistenceDiagnosticCode;
+        private float _nextPersistenceDiagnosticLog;
         private string _activeTransactionId;
         private PurchaseObservation _activePurchaseObservation;
         private bool _batchActive;
@@ -184,9 +190,10 @@ namespace BetterKingdom.Collectors
             AutoBankerPersistence.Tick(game, kingdom);
             if (!AutoBankerPersistence.PersistenceReady)
             {
-                Block("PERSISTENCE_NOT_READY", "verified native campaign identity or AutoBanker ledger storage is unavailable");
+                Block("PERSISTENCE_CAMPAIGN_UNAVAILABLE", AutoBankerPersistence.ReadinessDiagnostic);
                 return;
             }
+            if (!TryFlushDeferredLedgerWrite()) return;
 
             int kingdomId = kingdom.GetInstanceID();
             Scene activeScene = SceneManager.GetActiveScene();
@@ -439,7 +446,7 @@ namespace BetterKingdom.Collectors
             SmokeInfo("Persistence readiness=" + AutoBankerPersistence.PersistenceReady + "; campaign sidecar key=" +
                 (string.IsNullOrEmpty(AutoBankerPersistence.CurrentCampaignKey) ? "UNKNOWN" : "ready") + ".");
             if (Plugin.EnablePersistence == null || !Plugin.EnablePersistence.Value || !AutoBankerPersistence.PersistenceReady)
-            { SetSummary("CanPurchase", "NO"); Block("PERSISTENCE_NOT_READY", "purchase planning requires enabled sidecar persistence and a verified campaign identity"); return; }
+            { SetSummary("CanPurchase", "NO"); Block("PERSISTENCE_CAMPAIGN_UNAVAILABLE", AutoBankerPersistence.ReadinessDiagnostic); return; }
 
             int day = currentDay;
             if (!TryLoadLedger(island, day, out int spentToday)) return;
@@ -775,7 +782,7 @@ namespace BetterKingdom.Collectors
             spentToday = 0;
             string campaignKey = AutoBankerPersistence.CurrentCampaignKey;
             if (string.IsNullOrEmpty(campaignKey))
-            { Block("verified campaign sidecar identity is not available"); return false; }
+            { Block("PERSISTENCE_CAMPAIGN_UNAVAILABLE", AutoBankerPersistence.ReadinessDiagnostic); return false; }
 
             if (!string.Equals(_ledgerCampaignKey, campaignKey, StringComparison.Ordinal) || _ledger == null)
             {
@@ -797,13 +804,13 @@ namespace BetterKingdom.Collectors
                 else
                 {
                     _ledger = null;
-                    Block("campaign spending ledger could not be read: " + error);
+                    Block(GetPersistenceFailureCode(error), "campaign spending ledger could not be read: " + error);
                     return false;
                 }
             }
 
             if (_ledger == null || !_ledger.IsValid())
-            { Block("campaign spending ledger is invalid; purchases remain blocked"); return false; }
+            { Block("PERSISTENCE_LEDGER_INVALID", "campaign spending ledger failed in-memory validation; the sidecar was retained unchanged"); return false; }
             if (_ledger.HasPending)
             {
                 Smoke("SMOKE-026", "FAIL", "Unresolved persisted transaction=" + _ledger.PendingToken + "; amount=" + _ledger.PendingAmount +
@@ -829,7 +836,7 @@ namespace BetterKingdom.Collectors
             {
                 string saveError;
                 if (!AutoBankerPersistence.TrySaveAutoBankerLedger(updatedLedger, out saveError))
-                { Block("PERSISTENCE_NOT_READY", "per-island spending ledger could not be persisted before evaluation: " + saveError); return false; }
+                { Block(GetPersistenceFailureCode(saveError), "per-island spending ledger could not be persisted before evaluation: " + saveError); return false; }
                 _ledger = updatedLedger;
             }
             Smoke("SMOKE-027", dailyLedgerUpdated ? "PASS" : "SKIP",
@@ -1310,7 +1317,7 @@ namespace BetterKingdom.Collectors
             {
                 _ledger = priorLedger;
                 _activeTransactionId = null;
-                Block("PERSISTENCE_NOT_READY", "transaction reservation could not be persisted before payment: " + persistError);
+                Block(GetPersistenceFailureCode(persistError), "transaction reservation was rejected before payment; no native Pay call or currency mutation occurred: " + persistError);
                 return;
             }
             SetSummary("LastTransaction", _activeTransactionId + " (started; " + shopType + ")");
@@ -1819,6 +1826,8 @@ namespace BetterKingdom.Collectors
             if (!AutoBankerPersistence.TrySaveAutoBankerLedger(completed, out saveError))
             {
                 _ledger = CloneLedger(pendingLedger);
+                bool recoveryQueued = QueueDeferredLedgerWrite(AutoBankerPersistence.CurrentCampaignKey, completed,
+                    "confirmed native purchase ledger commit", pendingLedger.PendingToken);
                 LogBatchPurchase(pendingLedger, shopType, price, actualBank, actualWalletCoins,
                     outstandingToolsBefore, outstandingToolsAfter, associatedDroppablesBefore,
                     associatedDroppablesAfter, "UNCOMMITTED");
@@ -1826,11 +1835,17 @@ namespace BetterKingdom.Collectors
                     saveError + "; pending reservation retained to prevent retry.", _activeTransactionId, true);
                 Smoke("SMOKE-028", "PASS", "Native payment and exactly one authentic native shop product were confirmed; ledger commit failed, so the persisted pending reservation still locks retries.",
                     _activeTransactionId, true);
-                Block("PERSISTENCE_NOT_READY", "one tool and the Bank debit were confirmed, but the completed ledger could not be saved; pending reservation retained: " + saveError);
+                _purchaseConfirmedThisTick = true;
+                Block(recoveryQueued ? "PERSISTENCE_WRITE_RETRY" : "PERSISTENCE_RECOVERY_CONFLICT",
+                    recoveryQueued
+                        ? "native purchase and exact Bank/Wallet reconciliation are confirmed; persisted pending reservation remains in place while the completed ledger write is retried: " + saveError
+                        : "native purchase is confirmed but its ledger recovery could not be queued because another transaction recovery is unresolved; persisted reservation remains in place: " + saveError);
                 return;
             }
             _ledger = completed;
             _lastPurchaseBlock = null;
+            _lastPersistenceDiagnosticCode = null;
+            _nextPersistenceDiagnosticLog = 0f;
             _hudBlockingStatus = null;
             int spendableAfter = AutoBankerRules.GetSpendableBankCoins(actualBank, reserve);
             _batchSpendableCoins = spendableAfter;
@@ -1897,7 +1912,12 @@ namespace BetterKingdom.Collectors
                 Smoke("SMOKE-026", "FAIL", "Money was restored before Pay, but persisted transaction reservation remains unresolved.", _activeTransactionId, true);
                 Smoke("SMOKE-027", "FAIL", "Reservation cleanup could not be persisted: " + saveError, _activeTransactionId, true);
                 Smoke("SMOKE-028", "SKIP", "Native Pay was not invoked; no purchase was completed.", _activeTransactionId, true);
-                Block("PERSISTENCE_NOT_READY", reason + "; money was restored, but reservation cleanup could not be persisted: " + saveError);
+                bool recoveryQueued = QueueDeferredLedgerWrite(AutoBankerPersistence.CurrentCampaignKey, cleared,
+                    "verified pre-Pay rollback cleanup", pendingLedger.PendingToken);
+                Block(recoveryQueued ? "PERSISTENCE_WRITE_RETRY" : "PERSISTENCE_RECOVERY_CONFLICT",
+                    reason + (recoveryQueued
+                        ? "; Bank and Wallet match their pre-transaction balances, native Pay was never called, and the persisted reservation will be cleared only after a successful retry: "
+                        : "; Bank and Wallet match their pre-transaction balances and native Pay was never called, but another recovery already occupies the retry slot; persisted reservation remains: ") + saveError);
                 return false;
             }
 
@@ -2256,6 +2276,77 @@ namespace BetterKingdom.Collectors
         }
 
         [HideFromIl2Cpp]
+        private bool QueueDeferredLedgerWrite(string campaignKey, AutoBankerLedger ledger,
+            string context, string transactionId)
+        {
+            if (string.IsNullOrEmpty(campaignKey) || ledger == null) return false;
+            if (_deferredLedgerWrite != null &&
+                !string.Equals(_deferredLedgerTransactionId, transactionId, StringComparison.Ordinal))
+                return false;
+            _deferredLedgerCampaignKey = campaignKey;
+            _deferredLedgerWrite = CloneLedger(ledger);
+            _deferredLedgerContext = context ?? "ledger recovery";
+            _deferredLedgerTransactionId = transactionId;
+            return true;
+        }
+
+        [HideFromIl2Cpp]
+        private bool TryFlushDeferredLedgerWrite()
+        {
+            if (_deferredLedgerWrite == null) return true;
+            if (!AutoBankerPersistence.TrySaveAutoBankerLedgerForVerifiedCampaign(
+                _deferredLedgerCampaignKey, _deferredLedgerWrite, out string error))
+            {
+                Block("PERSISTENCE_WRITE_RETRY", _deferredLedgerContext + " for transaction " +
+                    (_deferredLedgerTransactionId ?? "UNKNOWN") + " is safely deferred; the on-disk reservation remains authoritative until this write succeeds: " + error);
+                return false;
+            }
+
+            string savedCampaign = _deferredLedgerCampaignKey;
+            string savedTransaction = _deferredLedgerTransactionId;
+            string savedContext = _deferredLedgerContext;
+            AutoBankerLedger savedLedger = _deferredLedgerWrite;
+            if (string.Equals(AutoBankerPersistence.CurrentCampaignKey, savedCampaign, StringComparison.Ordinal))
+            {
+                _ledgerCampaignKey = savedCampaign;
+                _ledger = CloneLedger(savedLedger);
+            }
+            _deferredLedgerWrite = null;
+            _deferredLedgerCampaignKey = null;
+            _deferredLedgerContext = null;
+            _deferredLedgerTransactionId = null;
+            _lastPersistenceDiagnosticCode = null;
+            _nextPersistenceDiagnosticLog = 0f;
+            if (_lastPurchaseBlock != null && _lastPurchaseBlock.StartsWith("PERSISTENCE_", StringComparison.Ordinal))
+            {
+                _lastPurchaseBlock = null;
+                _hudBlockingStatus = null;
+            }
+            if (_batchActive) _batchStopReason = null;
+            SetSummary("LastTransaction", (savedTransaction ?? "UNKNOWN") + " (ledger recovery persisted)");
+            SetSummary("BlockingReason", "NONE (" + savedContext + " recovered)");
+            LogInfo("AutoBanker persistence recovered; " + savedContext + " was committed for verified campaign " + savedCampaign +
+                "; the serialized transaction pipeline may resume.");
+            return true;
+        }
+
+        [HideFromIl2Cpp]
+        private static string GetPersistenceFailureCode(string error)
+        {
+            string value = error ?? string.Empty;
+            if (value.StartsWith("CAMPAIGN_KEY_INVALID", StringComparison.Ordinal) ||
+                value.StartsWith("CAMPAIGN_IDENTITY_UNAVAILABLE", StringComparison.Ordinal)) return "PERSISTENCE_CAMPAIGN_UNAVAILABLE";
+            if (value.StartsWith("LEDGER_INVALID", StringComparison.Ordinal)) return "PERSISTENCE_LEDGER_INVALID";
+            if (value.IndexOf("deserialize sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_LEDGER_DESERIALIZATION_FAILED";
+            if (value.IndexOf("read sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_READ_FAILED";
+            if (value.IndexOf("serialize sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_SERIALIZATION_FAILED";
+            if (value.IndexOf("write temporary sidecar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                value.IndexOf("commit sidecar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                value.IndexOf("temporary sidecar", StringComparison.OrdinalIgnoreCase) >= 0) return "PERSISTENCE_WRITE_FAILED";
+            return "PERSISTENCE_STORAGE_FAILED";
+        }
+
+        [HideFromIl2Cpp]
         private void CompleteBatch(string reason)
         {
             if (!_batchActive) return;
@@ -2290,6 +2381,13 @@ namespace BetterKingdom.Collectors
                 case "INSUFFICIENT_BANK_FUNDS":
                 case "INSUFFICIENT_BANK_RESERVE":
                 case "BANK_BALANCE_CHANGED": return "INSUFFICIENT_BANK_FUNDS";
+                case "PERSISTENCE_WRITE_RETRY":
+                case "PERSISTENCE_WRITE_FAILED":
+                case "PERSISTENCE_READ_FAILED":
+                case "PERSISTENCE_LEDGER_INVALID":
+                case "PERSISTENCE_LEDGER_DESERIALIZATION_FAILED":
+                case "PERSISTENCE_CAMPAIGN_UNAVAILABLE":
+                case "PERSISTENCE_RECOVERY_CONFLICT": return "PERSISTENCE_RECOVERY";
                 case "TEST_PURCHASE_ALREADY_COMPLETED": return "TEST_PURCHASE_ALREADY_COMPLETED";
                 case "BATCH_COMPLETE": return "BATCH_COMPLETE";
                 default: return "TRANSACTION_UNCONFIRMED";
@@ -2311,6 +2409,14 @@ namespace BetterKingdom.Collectors
             SetSummary("CanPurchase", "NO");
             if (string.Equals(_lastPurchaseBlock, block, StringComparison.Ordinal)) return;
             _lastPurchaseBlock = block;
+            if (reasonCode != null && reasonCode.StartsWith("PERSISTENCE_", StringComparison.Ordinal))
+            {
+                float now = Time.unscaledTime;
+                if (string.Equals(_lastPersistenceDiagnosticCode, reasonCode, StringComparison.Ordinal) &&
+                    now < _nextPersistenceDiagnosticLog) return;
+                _lastPersistenceDiagnosticCode = reasonCode;
+                _nextPersistenceDiagnosticLog = now + 15f;
+            }
             if (Plugin.SmokeLog != null) Plugin.SmokeLog.Blocked(reasonCode, reason, _activeTransactionId);
             LogWarning("purchase blocked [" + reasonCode + "]: " + reason);
         }
@@ -2362,6 +2468,15 @@ namespace BetterKingdom.Collectors
                     return !string.IsNullOrEmpty(reason) && reason.IndexOf("Bakery", StringComparison.OrdinalIgnoreCase) >= 0
                         ? "BAKERY UNAVAILABLE" : "SHOP UNAVAILABLE";
                 case "TRANSACTION_PENDING": return "PAYMENT PENDING";
+                case "PERSISTENCE_CAMPAIGN_UNAVAILABLE": return "CAMPAIGN ID UNAVAILABLE";
+                case "PERSISTENCE_LEDGER_INVALID": return "LEDGER INVALID";
+                case "PERSISTENCE_LEDGER_DESERIALIZATION_FAILED": return "LEDGER READ ERROR";
+                case "PERSISTENCE_READ_FAILED": return "LEDGER ACCESS ERROR";
+                case "PERSISTENCE_WRITE_RETRY": return "LEDGER SAVE RETRY";
+                case "PERSISTENCE_WRITE_FAILED": return "LEDGER WRITE ERROR";
+                case "PERSISTENCE_SERIALIZATION_FAILED": return "LEDGER SERIALIZATION ERROR";
+                case "PERSISTENCE_STORAGE_FAILED": return "LEDGER STORAGE ERROR";
+                case "PERSISTENCE_RECOVERY_CONFLICT": return "LEDGER RECOVERY CONFLICT";
                 default: return code;
             }
         }

@@ -1,6 +1,29 @@
 # macOS Apple Silicon port status
 
-## AutoBuy regression and Fast Time — 2026-12-11
+## AutoBuy persistence regression — 2026-12-11
+
+### Cause found in the logs and source
+
+- The latest BepInEx and Unity `Player.log` contain repeated `PERSISTENCE_NOT_READY` blocks with the underlying error `Invalid campaign key or AutoBanker ledger.` The actual readiness state was `YES`: the campaign key `local-campaign-slot2-start344-id0` resolved, and the ledger file was readable.
+- `AutoBankerLedger.IsValid()` hardcoded `PendingShopType < 15`. The installed `PayableShop.ShopType` enum assigns 15 to `ShopArtisan`, the Bakery used by Better Kingdom. The reservation failed validation before JSON serialization and before any temp-file write, so this was neither a macOS permission problem nor a `File.Replace`/`File.Move` failure. The operation also failed before any native payment or currency mutation.
+- The log then records confirmed native Hammer and Bow purchases: Bank 282→279→277, player wallet 200→200, one real shop product per purchase. That demonstrates that campaign identification, the local Newtonsoft.Json ledger path, Native Pay and exact currency reconciliation were functioning for the tool shops. The current campaign sidecar remains schema 1 with `PendingAmount=0`, blank token and all pending transaction fields cleared. There is no unresolved transaction to reconcile or delete.
+- Unity's player log contains no persistence exception, JSON error or macOS access-denied message. It does contain `Fast Time` transitions to X2/X5. AutoBanker schedules from `Time.unscaledTime`, and campaign identity/ledger writes do not use scaled Unity time; Fast Time can advance native days faster but does not gate persistence. `OUTSIDE_WORKING_HOURS` remains an intentional native purchase-window condition.
+
+### Repair and safe recovery
+
+- Ledger validation now resolves values against the installed enum rather than old numeric boundaries and accepts only Better Kingdom's supported `Scythe`, `Hammer`, `Bow` and `ShopArtisan` purchase types. Invalid enum values, non-purchasable types, malformed schema and transaction-field mismatches still fail closed with the exact field in the diagnostic.
+- Campaign identity failures now name the unavailable native field/state. Sidecar read, JSON deserialization, ledger validation, serialization and atomic write failures receive distinct HUD/log codes; repeated persistence warnings are limited to one per cause per 15 seconds.
+- A transient pre-payment reservation write failure is retried by the next unscaled AutoBuy evaluation (normally 0.5 seconds); no payment starts before the reservation is durable. If a native purchase is fully confirmed but its completed ledger write fails, AutoBuy retains the on-disk pending reservation, queues the already reconciled completed ledger in memory, and retries before any further purchase. A pre-Pay rollback cleanup is retried only after the Bank and all Wallet currencies have been verified restored. Ambiguous or restart-loaded pending transactions remain locked and are never cleared automatically.
+- Newtonsoft.Json, the existing temp-sidecar write and `File.Replace`/`File.Move` commit flow, transaction integrity checks, currency reconciliation and all unrelated gameplay modules remain unchanged. No ledger, save or Unity asset was edited during diagnosis.
+
+### Build and installation
+
+- Release macOS assembly compiled against the local Mono/Unity/BepInEx references with zero warnings and zero errors. Artifact: `/tmp/betterkingdom-persistence-regression-release/BetterKingdom.dll`; SHA-256 `eb18257b6a212090a208b0a4dfa0f52df75c78465fe8a2d67d37e3c64986b388`.
+- The game process was checked closed before installation. The active DLL now matches the Release artifact byte-for-byte; the config and dependency manifest are unchanged, and a plugin scan found exactly one `BetterKingdom.dll`. Saves and Unity assets were not touched.
+- Persistent pre-install backup: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.2.0-alpha.1-before-persistence-regression-fix-20261211`, with the previous plugin directory, active config, SHA-256 manifest and executable [restore.sh](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.2.0-alpha.1-before-persistence-regression-fix-20261211/restore.sh>).
+- No game launch, automated tests, harness, smoke test or gameplay session was started. Runtime recovery behavior awaits manual play.
+
+## Earlier AutoBuy shop-discovery diagnosis and Fast Time — 2026-12-11
 
 ### AutoBuy diagnosis
 
