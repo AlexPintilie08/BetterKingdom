@@ -1,4 +1,4 @@
-# Better Kingdom 2.3.1-alpha.1 architecture
+# Better Kingdom 2.3.2-alpha.1 architecture
 
 ## Runtime structure
 
@@ -29,6 +29,12 @@ The main project has an explicit `Compile` list. A source file that is not liste
 
 VillageHUD retains the pixel-text renderer, 0.1-second driver and bounded data sampling cadence. Its money block shows coins against the active threshold, gems, native bank balance, AutoBuy and AutoDeposit states, and a concise important AutoBuy blocker. Smart population mode replaces the villagers row with current/target population, available Peasants, remaining deficit and recruitment state; Bakery stock/capacity stays in the detailed view and is appended to the compact population row. Farmer/plot, Builder, independent Archer, Knight escort, tool, combat, wall, cliff and DayClock information remain. A shared one-pixel dark backing texture improves contrast without recreating a texture each frame. `HUD.Scale` changes cached pixel-font size, while `HUD.Opacity` tints the cached text and panel; bounds are clamped for the configured screen. Retina scaling and placement still need manual in-game review.
 
+## Army wall defense positioning
+
+The macOS build patches the native `Archer.GetWallTargetPos` postfix to use the existing shared firing anchors only when the native return-to-wall predicate is active or the Archer is already in `GoToWall`. The native predicate is evaluated with a recursion guard because it calls the same target method. Knight correction runs only in the native `GoToWall` state; it clamps `Knight.GetTargetPos` against the real `Obstacles` wall bounds and the defender's solid `CollideWithGround` collider. Both retain native movement and attack routines. Knight escorts keep their native `Mover` object-follow offset, which places them inward of their defending Knight. Tower, hunting, fleeing, charge, embark, manual formation and player-control states are left alone.
+
+Wall geometry is cached once per side for one unscaled second and invalidated by native `CalculateBorderOnSide`, `CalculateIntactWallOnSide`, wall destruction/upgrade/repair events, and kingdom/island changes. Periodic refresh covers missed events. The physical safety margin includes the live Unity contact offset and the 2.5.3 Mover arrival epsilon; at 5× the native Mover multiplies that epsilon to 0.15625 world units. The diagnostic summary samples each side every 30 seconds and reports selected intact wall, inner collider edge, strictest safe body center, active Archer/Knight/escort counts, outside bodies/goals, corrections and geometry/state refusals. It does not claim that runtime Harmony activation or gameplay has been observed.
+
 ## Profiling and cache boundaries
 
 - `UnityObjectScanCache` shares an unsorted `FindObjectsByType` result for each component type only within one Unity frame. It deliberately does not retain scene membership across frames: shop stock, spawned NPCs and destroyed Unity objects must not be hidden behind an expired list. The profiler measures hits/misses; broader snapshots require verified spawn/despawn invalidation first.
@@ -56,6 +62,6 @@ Steam updated the local game during this work: the installed bundle now reports 
 
 AutoBanker planning and purchases, AutoDeposit, and wallet capacity retain separate configuration gates. AutoBanker itself and automatic purchases default off; the default reserve is 200; Builder target defaults to 100. `SmartRecruitmentEnabled` defaults true, `ReservePeasants` defaults to 0, and `AutoRecruitment` defaults true. Smart Archer target selection defaults off, the performance profiler defaults off, and Worker job dispatch remains independently gated. Collector systems and the separate Knight formation planner remain out of the assembly.
 
-The 2.3.1-alpha.1 macOS Release build is recorded in [MACOS_PORT.md](MACOS_PORT.md). This build has no automated test, harness, smoke-test, or gameplay run by request. Harmony patch activation, parallel NPC movement, HUD placement, and live banking behavior still require manual validation. The installed Steam copy advanced to 2.5.3/build 27314101 during the work; the current local Mono assemblies were used for compilation, while the requested 2.5.2 build is no longer present for an in-place comparison.
+The 2.3.2-alpha.1 macOS Release build is recorded in [MACOS_PORT.md](MACOS_PORT.md). No automated test, harness, smoke-test, or gameplay run was performed for this update. Runtime Harmony activation, Army retreat, escort positioning, HUD placement, and live banking remain for manual validation. The installed Steam copy is 2.5.3/build 27314101; the requested 2.5.2 build is no longer present for an in-place comparison.
 
 The preserved v1.9.63 baseline output is separate from the alpha build. Its historical runtime log is not evidence that the new macOS build works.

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.2-alpha.1 — 2026-12-11
+
+### Critical army defense fix
+
+- Root cause confirmed from the installed 2.5.3 source and BepInEx diagnostics: `Archer.GetWallTargetPos` correction had a disabled Harmony `Prepare`, so the active assignment hook flattened independent defenders onto one X coordinate. The latest logs showed a zero-width assigned target span (`Left=-15.25..-15.25`, `Right=262.61..262.61`), only 14 converged positions out of 1,915 unfiltered samples, and up to 1,327 mover-goal mismatches. Those counts mixed defensive and legitimate native AI states; the old monitor also used them to request unnecessary redistributions.
+- Enabled the existing geometry and projectile-range-aware Archer target postfix. It now applies only while the native `ShouldGoToWall` predicate requests a return or the Archer is in `GoToWall`; tower, Knight escort, hunting, fleeing, embark, manual control and other native states keep their own targets. A reentrancy guard keeps the native return predicate from recursively invoking its own target correction.
+- Added a collider-derived correction to native `Knight.GetTargetPos`, limited to the native `GoToWall` state read from the installed private state type and FSM; it is absent when a native formation/override, multiplayer or authority gate applies. Knight escorts keep their native inward-facing follow offset and formation; they receive no separate AI or direct movement.
+- Shared wall collider bounds are cached per side for one second and invalidated by native border changes, intact-wall recalculation, wall destruction, upgrade, repair completion, island/scene changes, plus periodic refresh. Targets reconcile against the current intact wall so defenders use the next surviving wall.
+- Fixed diagnostic feedback that treated legitimate Archer hunting/command states as failed wall convergence and could request repeated native free-Archer redistribution. Sampling now checks native defensive ownership and compares against the corrected target.
+- The interior margin is derived from the verified solid wall/body colliders, Physics2D contact offset, and the installed Mover arrival tolerance. Unity 6 Mover expands that tolerance from 0.0625 at 1×/2× to 0.15625 at 5×; the position margin now accounts for that native threshold. No teleportation, collision changes, damage/range/speed changes, or wall asset edits were added.
+
+### Validation limits
+
+- Native 2.5.3 static inspection confirms `Kingdom.GetGuardPosition`, `Archer.GetWallTargetPos`, `Knight.GetTargetPos`, wall recalculation, and Mover time-scale behavior. Existing session logs provide direct Archer mismatch evidence; they do not capture Knight-specific positions, so the new low-frequency per-side diagnostic reports these during the player's next manual session.
+- No game launch, tests, harness, smoke run or gameplay session was performed. Runtime Harmony activation, physical retreat after wall destruction, and escort positioning remain for manual validation.
+
 ## 2.3.1-alpha.1 — 2026-12-11
 
 ### Performance and gameplay changes

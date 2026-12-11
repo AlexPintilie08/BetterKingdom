@@ -1,5 +1,23 @@
 # macOS Apple Silicon port status
 
+# Army defense positioning fix — 2.3.2-alpha.1 — 2026-12-11
+
+### Cause and implementation
+
+- The installed game is Kingdom Two Crowns 2.5.3, Steam build `27314101` / revision `25987`, Unity `6000.3.8f1`, Mono. The last session's BepInEx diagnostics showed independent Archer targets collapsed to one X coordinate per side and repeated mover-goal mismatches. Static review found that `IndependentArcherWallTargetPatch.Prepare()` returned `false`, leaving the existing collider-aware shared target planner inactive while the guard assignment hook still normalized Archer guard depth. The old monitor also counted hunting and commanded states as failed defense convergence and could trigger unnecessary redistributions. The logs do not include Knight-specific positions.
+- Enabled the Archer native `GetWallTargetPos` postfix. It uses cached wall/body collider bounds and the existing shared shot-range-aware anchors only when the native `ShouldGoToWall` predicate requests defense or the Archer is already in `GoToWall`. The reentrancy guard keeps that predicate native and avoids recursion. Tower occupants, Knight escorts, hunting, fleeing, embark, manual control and other non-defensive states keep native behavior.
+- Added a Knight `GetTargetPos` postfix limited to the installed private `Knight.State.GoToWall` FSM value. The value is read from the installed assembly rather than assumed. It clamps only an unsafe native destination against the real `Obstacles` wall bounds and the Knight's solid `CollideWithGround` collider. Existing Mover paths and speed remain in use; Knight escorts keep their native inward-facing formation offset. Native formations, charge/attack, portal commands, embark and all other states are untouched.
+- Wall bounds are shared per side, refreshed once per unscaled second and invalidated by native border/intact-wall recalculation, wall destruction, upgrade or repair completion, plus kingdom/island context changes. Existing periodic reconciliation handles missed invalidation events and directs the next defensive target query to the current intact wall. The physical margin uses Unity contact offset and the installed Mover arrival tolerance, which increases at Fast Time 5×.
+- Static inspection of the local `Archer`, `Knight`, `Kingdom`, `Wall`, `GuardSlot`, `Mover` and formation code confirmed the native methods/state transitions described above. No AI, teleportation, collision, damage, attack range or speed behavior was added. No saves or Unity assets were changed.
+
+### Build, install and limits
+
+- Release build command: `dotnet build BetterKingdom.Collectors.csproj -c Release -p:BetterKingdomPlatform=macOS -p:ManagedPath='<installed game>/KingdomTwoCrowns.app/Contents/Resources/Data/Managed' -p:BepInExRoot='<installed game>' -o /tmp/betterkingdom-2.3.2-alpha.1-release`. Result: 0 warnings, 0 errors. Installed DLL SHA-256: `5a8c73df567dd0c047d7387934c10c7c8da3dd237dfeb2a62d8352c2a14d29ec`.
+- Decompiled the artifact after build: it contains the compatibility `BepInEx.Unity.IL2CPP.BasePlugin` shim, and that shim's base type resolves to `BepInEx.BaseUnityPlugin`; the installed build therefore uses the BepInEx 5 Mono lifecycle. The Archer target postfix is present in the compiled assembly. This is static verification only, not a loader/runtime test.
+- Installed to `.../Kingdom Two Crowns/BepInEx/plugins/BetterKingdom/BetterKingdom.dll` with the matching `.deps.json`. The active config SHA-256 remained `07567a92529d6efbf8169d29df5565fec0c9a910a5c4f9ce2de09de4f13157ae`; only one BetterKingdom DLL is active.
+- Persistent pre-install plugin/config backup: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.3.1-before-2.3.2-alpha.1-20261211-191426`. Its `SHA256SUMS` verifies the backed-up plugin files and config. Run its `restore.sh` with the game closed to restore the previous plugin directory and config.
+- The game was closed before installation and was not launched. No tests, harness, smoke run or gameplay session was run. Harmony patch activation, actual wall-destruction retreat, Knight positions and escort positions still require the user's manual in-game validation. Knight placement was inferred from the local native assembly; there was no live Knight-position log to validate against.
+
 ## Actual Performance Overhaul & Parallel Recruitment — 2.3.1-alpha.1 — 2026-12-11
 
 ### Baseline and local version

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.3.1")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.3.2")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -91,8 +91,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.3.1-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.3.1-alpha.1 (metadata 2.3.1).", true);
+                SmokeLog.StartSession("2.3.2-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.3.2-alpha.1 (metadata 2.3.2).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -196,7 +196,7 @@ namespace BetterKingdom.Collectors
             EnableSmartArcherTargetSelection = Config.Bind("Army", "EnableSmartArcherTargetSelection", false,
                 "Experimental: at night, choose an active native-scanner target for independent field Archers immediately before FireArrow; preserves native trajectory/collision. Disabled until one controlled gameplay validation; changing this requires restart.");
             EnableIndependentArcherWallCorrection = Config.Bind("Army", "EnableIndependentArcherWallCorrection", true,
-                "Normalizes independent Archer guard depth at native SetGuardSide assignment and derives the native random offset from cached solid-wall clearance. Preserves native movement, arrival, retreat, aiming and shooting.");
+                "Uses collider-safe shared targets for independent Archers only when native wall return is requested, and clamps Knight targets only in the native GoToWall state. Preserves native movement, retreat, combat, towers, escorts and formations.");
             EnableEnhancedStatues = Config.Bind("Statues", "Enabled", true,
                 "Master gate for bounded blessing-aware native effects. Effects require the corresponding deity to be Activated in the current campaign and have separate options below.");
             EnableBuilderRepairSpeed = Config.Bind("Statues", "EnableBuilderRepairSpeed", true,
@@ -302,7 +302,7 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.3.1-alpha.1 loaded; Archer guard depth normalized at native assignment; profiler=" +
+            Log.LogInfo("Better Kingdom 2.3.2-alpha.1 loaded; native defensive positions use collider-safe Archer slots and Knight targets; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
                     ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
@@ -312,9 +312,9 @@ namespace BetterKingdom.Collectors
                 "; wallet coin limit=" + (EnableAutoDeposit.Value ? AutoDepositRules.DefaultWalletCoinLimit + " (AutoDeposit enabled)" : "AutoDeposit disabled") +
                 "; native coin purse visual scaling=" + (EnableExtendedPlayerBag.Value || EnableAutoDeposit.Value ? "enabled when CurrencyBag initializes" : "disabled") +
                 "; read-only Greed schedule observer=" + (EnableGreedDiagnostics.Value && GreedWaveDiagnostics.HookAvailable ? "enabled" : "disabled") + ".");
-            Log.LogInfo("Smart feature gates: compact independent Archer wall defense=" +
+            Log.LogInfo("Smart feature gates: collider-safe independent Archer wall targets and defensive Knight targets=" +
                 (EnableIndependentArcherWallCorrection.Value ? "enabled" : "disabled") +
-                "; Knight defense uses native wall-positioning and escort formation; custom escort range override removed" +
+                "; escort offsets, combat, hunting, towers, embark and manual formations remain native" +
                 "; Worker job dispatch=" + (EnableSmartWorkerJobDispatch.Value ? "experimental enabled" : "disabled") +
                 "; Archer target selection=" + (EnableSmartArcherTargetSelection.Value ? "experimental enabled (restart required)" : "disabled") +
                 "; Enhanced Statues master=" + (EnableEnhancedStatues.Value ? "on" : "off") +
@@ -322,7 +322,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.3.1-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.3.2-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");

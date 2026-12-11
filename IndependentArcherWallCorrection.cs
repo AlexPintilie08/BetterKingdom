@@ -85,6 +85,45 @@ namespace BetterKingdom.Collectors
             internal bool SelectionFailed;
         }
 
+        private struct SideWallBoundsCache
+        {
+            internal IntPtr WallPointer;
+            internal int WallId;
+            internal int SceneHandle;
+            internal int Revision;
+            internal float RefreshAt;
+            internal bool HasBounds;
+            internal Bounds Bounds;
+        }
+
+        private struct KnightDefenseTargetState
+        {
+            internal IntPtr KnightPointer;
+            internal IntPtr WallPointer;
+            internal int SceneHandle;
+            internal int GeometryRevision;
+            internal Side Side;
+            internal float TargetX;
+        }
+
+        private sealed class ArmySideDiagnostics
+        {
+            internal int IndependentArchers;
+            internal int Knights;
+            internal int Escorts;
+            internal int OutsideArchers;
+            internal int OutsideKnights;
+            internal int OutsideEscorts;
+            internal int UnsafeGoals;
+            internal int NoIntactWall;
+            internal int ColliderUnavailable;
+            internal int NativeOtherState;
+            internal bool HasSafeBoundary;
+            internal float SafeBoundary;
+            internal bool HasWallEdge;
+            internal float WallInteriorEdge;
+        }
+
         private struct SideEvents
         {
             internal int GoalIntercepted;
@@ -182,6 +221,9 @@ namespace BetterKingdom.Collectors
             new Dictionary<IntPtr, PhysicalColliderCache>(128);
         private static readonly Dictionary<IntPtr, PhysicalColliderCache> WallObstacleColliders =
             new Dictionary<IntPtr, PhysicalColliderCache>(8);
+        private static readonly SideWallBoundsCache[] SideWallBounds = new SideWallBoundsCache[2];
+        private static readonly Dictionary<int, KnightDefenseTargetState> KnightDefenseTargets =
+            new Dictionary<int, KnightDefenseTargetState>(16);
         private static readonly Dictionary<int, Archer> TrackedArchers = new Dictionary<int, Archer>(64);
         private static readonly List<int> TrackedArcherIds = new List<int>(64);
         private static readonly Dictionary<int, int> TrackedArcherIndex = new Dictionary<int, int>(64);
@@ -207,6 +249,7 @@ namespace BetterKingdom.Collectors
         private const float NativeGuardSampleInterval = 0.5f;
         private const float NativeGuardSummaryInterval = 30f;
         private const int NativeGuardSampleBatch = 32;
+        private const float SharedWallBoundsRefreshInterval = 1f;
         private static int _kingdomId;
         private static int _island = -1;
         private static IntPtr _kingdomPointer;
@@ -224,6 +267,7 @@ namespace BetterKingdom.Collectors
         private static float _nextClusterDiagnosticAt;
         private static string _lastDiagnostic;
         private static bool _failureLogged;
+        private static bool _checkingNativeArcherReturn;
         private static int _clusterEligible;
         private static int _clusterAssigned;
         private static int _clusterConverged;
@@ -257,6 +301,7 @@ namespace BetterKingdom.Collectors
         private static float _nextNativeDepthSummaryAt;
         private static int _nativeDepthSampleCursor;
         private static readonly int[] _nativeGuardRejects = new int[(int)NativeGuardReject.Count];
+        private static int _nativeKnightGoToWallState = int.MinValue;
         private static int _nativeGuardAssignmentCalls;
         private static int _nativeGuardAssignmentAccepted;
         private static int _nativeGuardMaximumOriginalDepth;
@@ -273,6 +318,15 @@ namespace BetterKingdom.Collectors
         private static int _nativeGuardLeftFired;
         private static int _nativeGuardRightFired;
         private static int _nativeDepthRedistributions;
+        private static readonly int[] _knightGeometryRefusals = new int[2];
+        private static readonly int[] _knightMissingWallRefusals = new int[2];
+        private static readonly int[] _knightStateRefusals = new int[2];
+        private static readonly HashSet<int>[] CorrectedArchersBySide =
+            { new HashSet<int>(), new HashSet<int>() };
+        private static readonly HashSet<int>[] CorrectedKnightsBySide =
+            { new HashSet<int>(), new HashSet<int>() };
+        private static readonly HashSet<int>[] ReconciledKnightGoalsBySide =
+            { new HashSet<int>(), new HashSet<int>() };
         private static float _nativeGuardLeftActualMin = float.PositiveInfinity;
         private static float _nativeGuardLeftActualMax = float.NegativeInfinity;
         private static float _nativeGuardRightActualMin = float.PositiveInfinity;
@@ -301,10 +355,17 @@ namespace BetterKingdom.Collectors
         private static int _leftWallDistanceSamples;
         private static int _rightWallDistanceSamples;
 
-        private static bool TryReadNativeState(Archer archer, out int state)
+        private static bool TryReadNativeState(Component agent, out int state)
         {
             state = 0;
-            var behaviour = archer == null ? null : GameAccess.Read<object>(archer, "behaviour");
+            if (agent is Knight knight)
+            {
+                StateMachine stateMachine = GameAccess.Read<StateMachine>(knight, "_fsm");
+                if (stateMachine == null) return false;
+                state = stateMachine.Current;
+                return true;
+            }
+            var behaviour = agent == null ? null : GameAccess.Read<object>(agent, "behaviour");
             var haglet = behaviour == null ? null : behaviour.TryCast<Coatsink.Common.Haglet>();
             if (haglet == null) return false;
             state = haglet.latestGoto;
@@ -316,19 +377,25 @@ namespace BetterKingdom.Collectors
             if (archer == null || kingdom == null || GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition")) return false;
             if (!TryReadNativeState(archer, out int state)) return false;
             if (state == GameAccess.ReadConstant<int>(typeof(Archer), "GoToWall")) return true;
-            if (state != GameAccess.ReadConstant<int>(typeof(Archer), "Stand")) return false;
-            // Already-arrived defenders may be idle: ShouldGoToWall compares against the
-            // original depth-spread target and deliberately returns false at that target.
-            // Never take ownership of Hunt/Flee/tower/escort/attack states.
-            bool safe = kingdom.isSafe;
-            return ArcherDefensePositionRules.IsWallDefenseOwner(state, GameAccess.ReadConstant<int>(typeof(Archer), "GoToWall"), GameAccess.ReadConstant<int>(typeof(Archer), "Stand"),
-                safe && GameAccess.Invoke<bool>(archer, "ShouldGoToWall"), safe);
+            if (state != GameAccess.ReadConstant<int>(typeof(Archer), "Stand") || _checkingNativeArcherReturn)
+                return false;
+            // Stand is a defender only when the native return-to-wall predicate is true. Guard
+            // this nested query because ShouldGoToWall itself calls GetWallTargetPos; the inner
+            // postfix sees the guard and leaves that native predicate evaluation untouched.
+            _checkingNativeArcherReturn = true;
+            try { return GameAccess.Invoke<bool>(archer, "ShouldGoToWall"); }
+            catch { return false; }
+            finally { _checkingNativeArcherReturn = false; }
         }
 
         private static float NativeArrivalTolerance()
         {
             float epsilon = GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon");
-            return Finite(epsilon) && epsilon > 0f ? epsilon : Physics2D.defaultContactOffset;
+            if (!Finite(epsilon) || epsilon <= 0f) return Physics2D.defaultContactOffset;
+            float scale = Time.timeScale;
+            float scaleFactor = scale > 2f ? scale / 2f : 1f;
+            float tolerance = epsilon * scaleFactor;
+            return Finite(tolerance) && tolerance > 0f ? tolerance : epsilon;
         }
 
         internal static void CorrectNativeWallTarget(Archer archer, ref float nativeTargetX)
@@ -704,6 +771,8 @@ namespace BetterKingdom.Collectors
                     };
                     StoreTarget(archerId, state);
                     UpdateArcherDiagnosticTargets(archerId, archer, state.NativeTargetX, state.AppliedTargetX);
+                    if (Math.Abs(state.NativeTargetX - state.AppliedTargetX) > 0.002f)
+                        CorrectedArchersBySide[rightSide ? 1 : 0].Add(archerId);
                     nativeTargetX = appliedTargetX;
                     if (state.IsSharedPosition)
                         TryMaintainCompactMoverGoal(kingdom, archer, ref state);
@@ -729,6 +798,157 @@ namespace BetterKingdom.Collectors
                     }
                 }
             }
+        }
+
+        internal static void CorrectNativeKnightWallTarget(Knight knight, ref float nativeTargetX)
+        {
+            if (Plugin.EnableIndependentArcherWallCorrection == null ||
+                !Plugin.EnableIndependentArcherWallCorrection.Value || knight == null) return;
+
+            using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.ArcherGeometry))
+            {
+                try
+                {
+                    if (knight.gameObject == null || !knight.gameObject.activeInHierarchy ||
+                        !Managers.InstExists || Managers.IsP2Active || !NetworkBigBoss.HasWorldAuth ||
+                        Menu.IsMenuShown || Time.timeScale <= 0f) return;
+
+                    Managers managers = Managers.Inst;
+                    Kingdom kingdom = managers == null ? null : managers.kingdom;
+                    Game game = managers == null ? null : managers.game;
+                    if (kingdom == null || game == null || !game.InPlayableState || game.currentLand < 0 ||
+                        GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition")) return;
+
+                    // This target method is also queried while evaluating native state transitions.
+                    // Correct only after the FSM has entered GoToWall; formations, charge, embark,
+                    // portal commands and the native idle/hunting routines retain their own goals.
+                    if (!OwnsNativeKnightWallDefense(knight))
+                    {
+                        Side inactiveSide = knight.side;
+                        if (inactiveSide == Side.Left) _knightStateRefusals[0]++;
+                        else if (inactiveSide == Side.Right) _knightStateRefusals[1]++;
+                        return;
+                    }
+
+                    Side side = knight.side;
+                    int sideIndex = side == Side.Left ? 0 : side == Side.Right ? 1 : -1;
+                    if (sideIndex < 0) return;
+
+                    IntPtr knightPointer = NativeObjectIdentity.Get(knight);
+                    int knightId = knight.GetInstanceID();
+                    if (knightPointer == IntPtr.Zero || knightId == 0) return;
+                    GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
+                    Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+                    if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero)
+                    {
+                        _knightMissingWallRefusals[sideIndex]++;
+                        KnightDefenseTargets.Remove(knightId);
+                        return;
+                    }
+
+                    float centerX = kingdom.CampfireWorldPosition;
+                    if (!TryGetColliderClearBoundary(kingdom, knight, wall, centerX, side == Side.Right,
+                            out float clearBoundaryX, out Bounds wallBounds, out _, out _, out _))
+                    {
+                        _knightGeometryRefusals[sideIndex]++;
+                        return; // Fail closed; keep the exact native target when collider metadata is unavailable.
+                    }
+
+                    bool rightSide = side == Side.Right;
+                    float wallX = wall.transform.position.x;
+                    bool nativeTargetSafe = kingdom.IsWithinIntactWalls(nativeTargetX) &&
+                        ArcherDefensePositionRules.IsColliderClear(nativeTargetX, clearBoundaryX, rightSide) &&
+                        ArcherDefensePositionRules.IsBetweenCenterAndWall(centerX, nativeTargetX, wallX, rightSide) &&
+                        !(rightSide ? nativeTargetX > wallBounds.min.x : nativeTargetX < wallBounds.max.x);
+                    if (!nativeTargetSafe)
+                    {
+                        if (!ArcherDefensePositionRules.TryFindColliderClearTarget(centerX, clearBoundaryX,
+                                rightSide, kingdom.IsWithinIntactWalls, out float safeTargetX) ||
+                            !ArcherDefensePositionRules.IsBetweenCenterAndWall(centerX, safeTargetX, wallX, rightSide) ||
+                            !(rightSide ? safeTargetX <= wallBounds.min.x : safeTargetX >= wallBounds.max.x))
+                        {
+                            _knightGeometryRefusals[sideIndex]++;
+                            return;
+                        }
+                        nativeTargetX = safeTargetX;
+                        CorrectedKnightsBySide[sideIndex].Add(knightId);
+                    }
+
+                    IntPtr wallPointer = NativeObjectIdentity.Get(wall);
+                    int sceneHandle = knight.gameObject.scene.handle;
+                    bool geometryChanged = !KnightDefenseTargets.TryGetValue(knightId,
+                        out KnightDefenseTargetState previous) || previous.KnightPointer != knightPointer ||
+                        previous.SceneHandle != sceneHandle || previous.Side != side ||
+                        previous.WallPointer != wallPointer || previous.GeometryRevision != _geometryRevision ||
+                        Math.Abs(previous.TargetX - nativeTargetX) > NativeArrivalTolerance();
+
+                    Mover mover = GameAccess.Read<Mover>(knight, "_mover");
+                    if (mover != null && NativeObjectIdentity.Get(mover) != IntPtr.Zero)
+                    {
+                        float goalX = mover.GetGoal().x;
+                        bool goalSafe = Finite(goalX) && kingdom.IsWithinIntactWalls(goalX) &&
+                            ArcherDefensePositionRules.IsColliderClear(goalX, clearBoundaryX, rightSide) &&
+                            ArcherDefensePositionRules.IsBetweenCenterAndWall(centerX, goalX, wallX, rightSide);
+                        if ((geometryChanged || !goalSafe) && mover.movingToGoal)
+                        {
+                            float speed = mover.goalSpeed;
+                            if (!Finite(speed) || speed <= 0f) speed = mover.Speed;
+                            if (!Finite(speed) || speed <= 0f) speed = GameAccess.Read<float>(knight, "_runSpeed");
+                            if (Finite(speed) && speed > 0f)
+                            {
+                                mover.SetGoalNoHaglet(nativeTargetX, speed);
+                                ReconciledKnightGoalsBySide[sideIndex].Add(knightId);
+                            }
+                        }
+                    }
+
+                    KnightDefenseTargets[knightId] = new KnightDefenseTargetState
+                    {
+                        KnightPointer = knightPointer,
+                        WallPointer = wallPointer,
+                        SceneHandle = sceneHandle,
+                        GeometryRevision = _geometryRevision,
+                        Side = side,
+                        TargetX = nativeTargetX
+                    };
+                }
+                catch (Exception ex)
+                {
+                    if (!_failureLogged)
+                    {
+                        _failureLogged = true;
+                        Plugin.LogSource?.LogWarning("Knight wall target correction left the native target unchanged after " + ex.GetType().Name + ".");
+                    }
+                }
+            }
+        }
+
+        private static bool OwnsNativeKnightWallDefense(Knight knight)
+        {
+            if (knight == null || knight.gameObject == null || !knight.gameObject.activeInHierarchy ||
+                GameAccess.Read<Formation>(knight, "_currentFormation") != null ||
+                !TryReadNativeState(knight, out int state) || !TryGetNativeKnightGoToWallState(out int goToWallState))
+                return false;
+            return state == goToWallState;
+        }
+
+        private static bool TryGetNativeKnightGoToWallState(out int state)
+        {
+            state = 0;
+            try
+            {
+                if (_nativeKnightGoToWallState != int.MinValue)
+                {
+                    state = _nativeKnightGoToWallState;
+                    return true;
+                }
+                Type nativeState = typeof(Knight).GetNestedType("State", BindingFlags.Public | BindingFlags.NonPublic);
+                if (nativeState == null) return false;
+                _nativeKnightGoToWallState = GameAccess.ReadConstant<int>(nativeState, "GoToWall");
+                state = _nativeKnightGoToWallState;
+                return true;
+            }
+            catch { return false; }
         }
 
         internal static void Forget(Archer archer)
@@ -760,8 +980,14 @@ namespace BetterKingdom.Collectors
             unchecked { _geometryRevision++; }
             Targets.Clear();
             WallObstacleColliders.Clear();
+            InvalidateSideWallBounds();
             _nativeDepthRedistributionPending = true;
             ResetClusterDiagnostics();
+        }
+
+        private static void InvalidateSideWallBounds()
+        {
+            Array.Clear(SideWallBounds, 0, SideWallBounds.Length);
         }
 
         /// <summary>
@@ -1026,8 +1252,10 @@ namespace BetterKingdom.Collectors
             NativeGuardAssignmentIds.Clear();
             NativeGuardAssignmentIndices.Clear();
             StaleNativeGuardIds.Clear();
+            KnightDefenseTargets.Clear();
             ArcherBodyColliders.Clear();
             WallObstacleColliders.Clear();
+            InvalidateSideWallBounds();
             _bodyLayer = _obstacleLayer = -1;
             _nativeDepthKingdomId = id;
             _nativeDepthKingdomPointer = pointer;
@@ -1101,6 +1329,7 @@ namespace BetterKingdom.Collectors
                     {
                         _nextNativeDepthSummaryAt = now + NativeGuardSummaryInterval;
                         LogNativeGuardSummary();
+                        LogArmyDefenseDiagnostics(kingdom);
                     }
                 }
             }
@@ -1134,6 +1363,9 @@ namespace BetterKingdom.Collectors
                 if (archer.isKnightSoldier || GameAccess.Read<Knight>(archer, "_knight") != null || archer.inGuardSlot ||
                     GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null || GameAccess.Invoke<bool>(archer, "ShouldPlayerControl"))
                 { StaleNativeGuardIds.Add(id); continue; }
+                // Hunting, portal commands, fleeing and ordinary regrouping deliberately leave
+                // the wall target. They are valid native AI states, not a reason to redistribute.
+                if (!OwnsNativeWallDefense(archer, kingdom)) continue;
 
                 _nativeGuardSamples++;
                 float actualX = archer.transform.position.x;
@@ -1151,17 +1383,16 @@ namespace BetterKingdom.Collectors
                 }
 
                 float nativeTargetX = GameAccess.Invoke<float>(archer, "GetWallTargetPos");
-                if (ArcherDefensePositionRules.HasArrived(actualX, assignment.TargetX,
-                        Math.Max(GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon"), 0.08f))) _nativeGuardConverged++;
+                float comparisonTargetX = Finite(nativeTargetX) ? nativeTargetX : assignment.TargetX;
+                float arrivalTolerance = NativeArrivalTolerance();
+                if (ArcherDefensePositionRules.HasArrived(actualX, comparisonTargetX, arrivalTolerance)) _nativeGuardConverged++;
                 Mover mover = GameAccess.Read<Mover>(archer, "_mover");
                 if (mover != null && NativeObjectIdentity.Get(mover) != IntPtr.Zero)
                 {
                     float goalX = mover.GetGoal().x;
-                    if (Finite(goalX) && Math.Abs(goalX - assignment.TargetX) > Math.Max(GameAccess.ReadConstant<float>(typeof(Mover), "PositionEpsilon"), 0.08f))
+                    if (Finite(goalX) && Math.Abs(goalX - comparisonTargetX) > arrivalTolerance)
                         _nativeGuardGoalMismatch++;
                 }
-                if (Finite(nativeTargetX) && Math.Abs(nativeTargetX - assignment.TargetX) > 0.002f)
-                    _nativeDepthRedistributionPending = true;
 
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[assignment.Side];
                 Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
@@ -1170,8 +1401,7 @@ namespace BetterKingdom.Collectors
                     _nativeDepthRedistributionPending = true;
                     continue;
                 }
-                if (TryGetRoleBounds(wall, LayerMask.NameToLayer("Obstacles"), WallObstacleColliders,
-                        _geometryRevision, out Bounds wallBounds, out _) &&
+                if (TryGetCachedWallBounds(wall, assignment.Side, out Bounds wallBounds, out _) &&
                     TryGetRoleBounds(archer, LayerMask.NameToLayer("CollideWithGround"), ArcherBodyColliders,
                         0, out Bounds bodyBounds, out _) && bodyBounds.Intersects(wallBounds))
                     _nativeGuardWallOverlap++;
@@ -1214,6 +1444,172 @@ namespace BetterKingdom.Collectors
             ResetNativeGuardDiagnosticWindow();
         }
 
+        private static void LogArmyDefenseDiagnostics(Kingdom kingdom)
+        {
+            if (kingdom == null || Plugin.LogSource == null) return;
+            ArmySideDiagnostics[] sides = { new ArmySideDiagnostics(), new ArmySideDiagnostics() };
+            bool overridden = GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition");
+
+            try
+            {
+                if (kingdom.Archers != null)
+                {
+                    foreach (Archer archer in kingdom.Archers)
+                    {
+                        if (archer == null || archer.gameObject == null || !archer.gameObject.activeInHierarchy) continue;
+                        Knight owner = GameAccess.Read<Knight>(archer, "_knight");
+                        if (owner != null && OwnsNativeKnightWallDefense(owner) && !overridden)
+                        {
+                            int sideIndex = owner.side == Side.Left ? 0 : owner.side == Side.Right ? 1 : -1;
+                            if (sideIndex >= 0)
+                            {
+                                sides[sideIndex].Escorts++;
+                                AccumulateDefenderDiagnostics(kingdom, archer, owner.side, sides[sideIndex],
+                                    DefenderDiagnosticKind.Escort);
+                            }
+                            continue;
+                        }
+
+                        if (archer.isKnightSoldier || archer.inGuardSlot ||
+                            GameAccess.Read<GuardSlot>(archer, "_guardSlot") != null) continue;
+                        Side side = GameAccess.Read<Side>(archer, "_guardSide");
+                        int index = side == Side.Left ? 0 : side == Side.Right ? 1 : -1;
+                        if (index < 0) continue;
+                        if (overridden || !OwnsNativeWallDefense(archer, kingdom))
+                        {
+                            sides[index].NativeOtherState++;
+                            continue;
+                        }
+                        sides[index].IndependentArchers++;
+                        AccumulateDefenderDiagnostics(kingdom, archer, side, sides[index],
+                            DefenderDiagnosticKind.IndependentArcher);
+                    }
+                }
+
+                if (kingdom.Knights != null)
+                {
+                    foreach (Knight knight in kingdom.Knights)
+                    {
+                        if (knight == null || knight.gameObject == null || !knight.gameObject.activeInHierarchy) continue;
+                        int index = knight.side == Side.Left ? 0 : knight.side == Side.Right ? 1 : -1;
+                        if (index < 0) continue;
+                        if (overridden || !OwnsNativeKnightWallDefense(knight))
+                        {
+                            sides[index].NativeOtherState++;
+                            continue;
+                        }
+                        sides[index].Knights++;
+                        AccumulateDefenderDiagnostics(kingdom, knight, knight.side, sides[index],
+                            DefenderDiagnosticKind.Knight);
+                    }
+                }
+
+                LogArmyDefenseSide(kingdom, Side.Left, sides[0], 0, overridden);
+                LogArmyDefenseSide(kingdom, Side.Right, sides[1], 1, overridden);
+            }
+            catch (Exception ex)
+            {
+                Plugin.LogSource.LogWarning("Army defense diagnostics skipped after " + ex.GetType().Name + ".");
+            }
+        }
+
+        private enum DefenderDiagnosticKind : byte
+        {
+            IndependentArcher,
+            Knight,
+            Escort
+        }
+
+        private static void AccumulateDefenderDiagnostics(Kingdom kingdom, Component defender, Side side,
+            ArmySideDiagnostics summary, DefenderDiagnosticKind kind)
+        {
+            GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
+            Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+            if (wall == null || !wall.isIntact)
+            {
+                summary.NoIntactWall++;
+                return;
+            }
+
+            float centerX = kingdom.CampfireWorldPosition;
+            bool rightSide = side == Side.Right;
+            if (!TryGetColliderClearBoundary(kingdom, defender, wall, centerX, rightSide,
+                    out float boundaryX, out Bounds wallBounds, out _, out _, out _))
+            {
+                summary.ColliderUnavailable++;
+                return;
+            }
+
+            float innerEdge = rightSide ? wallBounds.min.x : wallBounds.max.x;
+            if (!summary.HasWallEdge)
+            {
+                summary.WallInteriorEdge = innerEdge;
+                summary.HasWallEdge = true;
+            }
+            if (!summary.HasSafeBoundary)
+            {
+                summary.SafeBoundary = boundaryX;
+                summary.HasSafeBoundary = true;
+            }
+            else if (rightSide)
+            {
+                summary.SafeBoundary = Math.Min(summary.SafeBoundary, boundaryX);
+            }
+            else
+            {
+                summary.SafeBoundary = Math.Max(summary.SafeBoundary, boundaryX);
+            }
+
+            float actualX = defender.transform.position.x;
+            bool positionSafe = Finite(actualX) && kingdom.IsWithinIntactWalls(actualX) &&
+                ArcherDefensePositionRules.IsColliderClear(actualX, boundaryX, rightSide);
+            if (!positionSafe)
+            {
+                if (kind == DefenderDiagnosticKind.IndependentArcher) summary.OutsideArchers++;
+                else if (kind == DefenderDiagnosticKind.Knight) summary.OutsideKnights++;
+                else summary.OutsideEscorts++;
+            }
+
+            Mover mover = GameAccess.Read<Mover>(defender, "_mover");
+            if (mover == null || NativeObjectIdentity.Get(mover) == IntPtr.Zero || !mover.movingToGoal) return;
+            float goalX = mover.GetGoal().x;
+            bool goalSafe = Finite(goalX) && kingdom.IsWithinIntactWalls(goalX) &&
+                ArcherDefensePositionRules.IsColliderClear(goalX, boundaryX, rightSide);
+            if (!goalSafe) summary.UnsafeGoals++;
+        }
+
+        private static void LogArmyDefenseSide(Kingdom kingdom, Side side, ArmySideDiagnostics summary,
+            int sideIndex, bool overridden)
+        {
+            GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
+            Wall wall = wallObject == null ? null : wallObject.GetComponent<Wall>();
+            string wallId = wallObject == null ? "none" : wallObject.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+            string wallState = wall == null ? "unavailable" : wall.isIntact ? "intact" : "broken";
+            string wallEdge = summary.HasWallEdge ? F(summary.WallInteriorEdge) : "unavailable";
+            string safeEdge = summary.HasSafeBoundary ? F(summary.SafeBoundary) : "unavailable";
+            Plugin.LogSource.LogInfo("Army defense " + (side == Side.Left ? "Left" : "Right") +
+                ": outerIntactWall=" + wallId + "/" + wallState + "; wallInteriorColliderEdge=" + wallEdge +
+                "; mostRestrictiveSafeCenter=" + safeEdge + "; defending(independentArchers=" +
+                summary.IndependentArchers + ",knights=" + summary.Knights + ",escorts=" + summary.Escorts +
+                "); outside(archers=" + summary.OutsideArchers + ",knights=" + summary.OutsideKnights +
+                ",escorts=" + summary.OutsideEscorts + "); unsafeMoverGoals=" + summary.UnsafeGoals +
+                "; correctedDestinations(archers=" + CorrectedArchersBySide[sideIndex].Count +
+                ",knights=" + CorrectedKnightsBySide[sideIndex].Count + ",reconciledKnightGoals=" +
+                ReconciledKnightGoalsBySide[sideIndex].Count + "); refused(noIntactWall=" + summary.NoIntactWall +
+                ",colliderGeometryUnavailable=" + summary.ColliderUnavailable + ",nativeOtherState=" +
+                summary.NativeOtherState + ",overrideGuardPosition=" + overridden +
+                ",knightNoWall=" + _knightMissingWallRefusals[sideIndex] + ",knightGeometry=" +
+                _knightGeometryRefusals[sideIndex] + ",knightNonDefensiveTargetQueries=" +
+                _knightStateRefusals[sideIndex] + ").");
+
+            CorrectedArchersBySide[sideIndex].Clear();
+            CorrectedKnightsBySide[sideIndex].Clear();
+            ReconciledKnightGoalsBySide[sideIndex].Clear();
+            _knightMissingWallRefusals[sideIndex] = 0;
+            _knightGeometryRefusals[sideIndex] = 0;
+            _knightStateRefusals[sideIndex] = 0;
+        }
+
         private static void ResetNativeGuardDiagnosticWindow()
         {
             Array.Clear(_nativeGuardRejects, 0, _nativeGuardRejects.Length);
@@ -1237,8 +1633,10 @@ namespace BetterKingdom.Collectors
             NativeGuardAssignmentIds.Clear();
             NativeGuardAssignmentIndices.Clear();
             StaleNativeGuardIds.Clear();
+            KnightDefenseTargets.Clear();
             ArcherBodyColliders.Clear();
             WallObstacleColliders.Clear();
+            InvalidateSideWallBounds();
             _bodyLayer = _obstacleLayer = -1;
             unchecked { _geometryRevision++; }
             _nativeDepthKingdomId = 0;
@@ -1252,10 +1650,10 @@ namespace BetterKingdom.Collectors
             ResetNativeGuardDiagnosticWindow();
         }
 
-        /// <summary>Legacy target/mover correction retained only as reference; its Harmony hooks are disabled.</summary>
+        /// <summary>Legacy per-frame planner is inert; the active hooks correct native wall-target methods.</summary>
         private static void TickLegacyCompactFormationDisabled()
         {
-            // Intentionally inert. Defensive ownership now changes only at native SetGuardSide.
+            // Intentionally inert. No separate per-frame army planner is installed.
         }
         private static void RecordFormationSample(int archerId, Archer archer, TargetState state,
             bool hasAssignedCluster, bool? canShoot)
@@ -1810,6 +2208,7 @@ namespace BetterKingdom.Collectors
             Targets.Clear();
             ArcherBodyColliders.Clear();
             WallObstacleColliders.Clear();
+            InvalidateSideWallBounds();
             TrackedArchers.Clear();
             TrackedArcherIds.Clear();
             TrackedArcherIndex.Clear();
@@ -1824,6 +2223,7 @@ namespace BetterKingdom.Collectors
             _kingdomPointer = IntPtr.Zero;
             _geometryRevision = 0;
             ResetNativeGuardContext();
+            KnightDefenseTargets.Clear();
             _nextDiagnosticAt = 0f;
             _pendingObservations = 0;
             _pendingCorrections = 0;
@@ -1839,6 +2239,8 @@ namespace BetterKingdom.Collectors
             Targets.Clear();
             ArcherBodyColliders.Clear();
             WallObstacleColliders.Clear();
+            InvalidateSideWallBounds();
+            KnightDefenseTargets.Clear();
             TrackedArchers.Clear();
             TrackedArcherIds.Clear();
             TrackedArcherIndex.Clear();
@@ -2324,14 +2726,52 @@ namespace BetterKingdom.Collectors
             return found;
         }
 
-        private static bool TryGetColliderClearBoundary(Kingdom kingdom, Archer archer, Wall wall,
+        private static bool TryGetCachedWallBounds(Wall wall, Side side, out Bounds bounds, out string failureReason)
+        {
+            bounds = default;
+            failureReason = "invalid wall side";
+            int index = side == Side.Left ? 0 : side == Side.Right ? 1 : -1;
+            if (index < 0 || wall == null || NativeObjectIdentity.Get(wall) == IntPtr.Zero ||
+                wall.gameObject == null || !wall.gameObject.activeInHierarchy) return false;
+
+            if (_obstacleLayer < 0) _obstacleLayer = LayerMask.NameToLayer("Obstacles");
+            SideWallBoundsCache cached = SideWallBounds[index];
+            IntPtr wallPointer = NativeObjectIdentity.Get(wall);
+            int wallId = wall.GetInstanceID();
+            int sceneHandle = wall.gameObject.scene.handle;
+            float now = Time.unscaledTime;
+            if (cached.WallPointer == wallPointer && cached.WallId == wallId &&
+                cached.SceneHandle == sceneHandle && cached.Revision == _geometryRevision &&
+                now < cached.RefreshAt)
+            {
+                bounds = cached.Bounds;
+                failureReason = cached.HasBounds ? "none" : "cached wall collider unavailable";
+                return cached.HasBounds;
+            }
+
+            bool found = TryGetRoleBounds(wall, _obstacleLayer, WallObstacleColliders,
+                _geometryRevision, out bounds, out failureReason);
+            SideWallBounds[index] = new SideWallBoundsCache
+            {
+                WallPointer = wallPointer,
+                WallId = wallId,
+                SceneHandle = sceneHandle,
+                Revision = _geometryRevision,
+                RefreshAt = now + SharedWallBoundsRefreshInterval,
+                HasBounds = found,
+                Bounds = bounds
+            };
+            return found;
+        }
+
+        private static bool TryGetColliderClearBoundary(Kingdom kingdom, Component defender, Wall wall,
             float centerX, bool rightSide, out float boundaryX, out Bounds wallBounds, out float physicalPitch,
-            out int archerColliderLayer, out string failureReason)
+            out int defenderColliderLayer, out string failureReason)
         {
             boundaryX = 0f;
             wallBounds = default;
             physicalPitch = 0f;
-            archerColliderLayer = -1;
+            defenderColliderLayer = -1;
             failureReason = "unknown";
             // Serialized base/Bamboo/Norselands/Greece prefabs distinguish the Citizens query
             // capsule (a trigger) from the solid CollideWithGround child body. Wall obstacle
@@ -2340,17 +2780,17 @@ namespace BetterKingdom.Collectors
             if (_bodyLayer < 0) _bodyLayer = LayerMask.NameToLayer("CollideWithGround");
             if (_obstacleLayer < 0) _obstacleLayer = LayerMask.NameToLayer("Obstacles");
             if (_obstacleMask == 0) _obstacleMask = LayerMask.GetMask("Obstacles");
-            archerColliderLayer = _bodyLayer;
-            if (!TryGetRoleBounds(wall, _obstacleLayer, WallObstacleColliders, _geometryRevision,
+            defenderColliderLayer = _bodyLayer;
+            if (!TryGetCachedWallBounds(wall, rightSide ? Side.Right : Side.Left,
                     out wallBounds, out failureReason))
             { failureReason = "wall Obstacles: " + failureReason; return false; }
-            if (!TryGetRoleBounds(archer, _bodyLayer, ArcherBodyColliders, 0,
-                    out Bounds archerBounds, out failureReason))
-            { failureReason = "Archer CollideWithGround: " + failureReason; return false; }
-            float contactOffset = Physics2D.defaultContactOffset;
-            float rootX = archer.transform.position.x;
+            if (!TryGetRoleBounds(defender, _bodyLayer, ArcherBodyColliders, 0,
+                    out Bounds defenderBounds, out failureReason))
+            { failureReason = "defender CollideWithGround: " + failureReason; return false; }
+            float contactOffset = Math.Max(Physics2D.defaultContactOffset, NativeArrivalTolerance());
+            float rootX = defender.transform.position.x;
             if (!ArcherDefensePositionRules.TryComputePhysicalBoundary(wallBounds.min.x, wallBounds.max.x,
-                    archerBounds.min.x - rootX, archerBounds.max.x - rootX, contactOffset, centerX,
+                    defenderBounds.min.x - rootX, defenderBounds.max.x - rootX, contactOffset, centerX,
                     rightSide ? 1 : -1, out boundaryX, out physicalPitch))
             { failureReason = "invalid native body/wall bounds or protected-side clearance"; return false; }
             // A center position deeper into the protected region must be clear too.
@@ -2362,7 +2802,7 @@ namespace BetterKingdom.Collectors
                 _lastColliderInventory = "bodyLayer=" + _bodyLayer + ";wallLayer=" + _obstacleLayer +
                     ";bodySelfCollisionIgnored=" + Physics2D.GetIgnoreLayerCollision(_bodyLayer, _bodyLayer) +
                     ";bodyWallLayerCollisionIgnored=" + Physics2D.GetIgnoreLayerCollision(_bodyLayer, _obstacleLayer) +
-                    ";bodyBoundsX=" + F(archerBounds.min.x) + ".." + F(archerBounds.max.x) +
+                    ";bodyBoundsX=" + F(defenderBounds.min.x) + ".." + F(defenderBounds.max.x) +
                     ";wallBoundsX=" + F(wallBounds.min.x) + ".." + F(wallBounds.max.x);
             }
             failureReason = "none";
@@ -2438,7 +2878,29 @@ namespace BetterKingdom.Collectors
     [HarmonyPatch(typeof(Archer), "GetWallTargetPos")]
     internal static class IndependentArcherWallTargetPatch
     {
-        private static bool Prepare() => false;
+        private static bool Prepare()
+        {
+            return Plugin.EnableIndependentArcherWallCorrection != null &&
+                Plugin.EnableIndependentArcherWallCorrection.Value;
+        }
+
+        [HarmonyPostfix]
+        private static void Postfix(Archer __instance, ref float __result)
+        { IndependentArcherWallCorrection.CorrectNativeWallTarget(__instance, ref __result); }
+    }
+
+    [HarmonyPatch(typeof(Knight), "GetTargetPos")]
+    internal static class IndependentKnightWallTargetPatch
+    {
+        private static bool Prepare()
+        {
+            return Plugin.EnableIndependentArcherWallCorrection != null &&
+                Plugin.EnableIndependentArcherWallCorrection.Value;
+        }
+
+        [HarmonyPostfix]
+        private static void Postfix(Knight __instance, ref float __result)
+        { IndependentArcherWallCorrection.CorrectNativeKnightWallTarget(__instance, ref __result); }
     }
 
     [HarmonyPatch(typeof(Archer), nameof(Archer.SetGuardSide), typeof(Side), typeof(int))]
@@ -2468,8 +2930,8 @@ namespace BetterKingdom.Collectors
         private static bool Prepare() => false;
     }
 
-    // Legacy arrival override is intentionally disabled; corrected depth and offset
-    // make the native predicate and native destination use the same state.
+    // Legacy arrival override is intentionally disabled; the active target postfix keeps
+    // the native predicate and GoToWall destination on the same corrected target.
     [HarmonyPatch(typeof(Archer), "ShouldGoToWall")]
     internal static class IndependentArcherWallArrivalPatch
     {
@@ -2499,7 +2961,25 @@ namespace BetterKingdom.Collectors
     [HarmonyPatch(typeof(Kingdom), "CalculateIntactWallOnSide", typeof(Side))]
     internal static class IndependentArcherWallGeometryRefreshPatch
     {
-        private static bool Prepare() => false;
+        private static bool Prepare()
+        {
+            return Plugin.EnableIndependentArcherWallCorrection != null &&
+                Plugin.EnableIndependentArcherWallCorrection.Value;
+        }
+
+        [HarmonyPostfix]
+        private static void Postfix()
+        { IndependentArcherWallCorrection.NotifyWallGeometryChanged(); }
+    }
+
+    [HarmonyPatch(typeof(Kingdom), "CalculateBorderOnSide", typeof(Side))]
+    internal static class IndependentArcherBorderGeometryRefreshPatch
+    {
+        private static bool Prepare()
+        {
+            return Plugin.EnableIndependentArcherWallCorrection != null &&
+                Plugin.EnableIndependentArcherWallCorrection.Value;
+        }
 
         [HarmonyPostfix]
         private static void Postfix()
