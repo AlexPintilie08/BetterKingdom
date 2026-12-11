@@ -106,7 +106,7 @@ namespace BetterKingdom.Collectors
                 "Allow native Bakery-based Beggar recruitment; direct player recruitment with coins remains available when this is disabled.");
             SmartRecruitmentEnabled = Config.Bind("AutoBanker", "SmartRecruitmentEnabled", true,
                 "Limit automatic native tool and Bakery purchases to island population demand, counting bread already in stock and Beggars already assigned to a Bakery.");
-            ReservePeasants = Config.Bind("AutoBanker", "ReservePeasants", 10,
+            ReservePeasants = Config.Bind("AutoBanker", "ReservePeasants", 0,
                 "Keep this many unassigned Peasants outside automatic tool reservations; Bakery demand counts this reserve in the target population.");
             EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while reserve, population, persistence, and world-authority checks pass.");
             AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", false, "Optional diagnostic safety mode: permit at most one confirmed native tool purchase per campaign. Disabled by default so serial purchases can satisfy current population deficits.");

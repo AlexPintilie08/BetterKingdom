@@ -1,5 +1,14 @@
 # macOS Apple Silicon port status
 
+## Smart Recruitment Peasant reserve — 2026-12-11
+
+- The implicit and active `AutoBanker.ReservePeasants` value is now `0`, removing the idle-population buffer from both the population target and AutoBuy eligibility. With at least one available Peasant, an uncovered tool profession can be selected as long as its native shop, bank reserve, payment window and other existing checks pass.
+- AutoBuy continues subtracting unclaimed purchased tools from available Peasants before planning another purchase. `BankReserve` remains `200`; all other automation and recruitment behavior is unchanged.
+- Release macOS build succeeded with zero warnings and zero errors. Artifact: `/tmp/betterkingdom-reservepeasants-zero-release/BetterKingdom.dll`; SHA-256 `e1d4b31a1e093e8c599b6e58e7ba83e816937f3445061306af6e9dda993eadcf`.
+- With the game closed, installed the Release DLL and changed only `ReservePeasants = 10` to `ReservePeasants = 0` in the active config. A byte-level comparison confirmed the config had no other changes; `BankReserve = 200`, the dependency manifest, and the single active plugin DLL were verified.
+- Persistent pre-install backup: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.2.0-alpha.1-before-reservepeasants-zero-20261211`, with plugin directory, prior config, SHA-256 manifest and [restore script](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.2.0-alpha.1-before-reservepeasants-zero-20261211/restore.sh>).
+- The game was not started and no tests were run. Saves and Unity assets were not changed.
+
 ## AutoBuy persistence regression — 2026-12-11
 
 ### Cause found in the logs and source

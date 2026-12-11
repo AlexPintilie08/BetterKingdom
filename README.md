@@ -39,7 +39,7 @@ This repository contains source, tests and mod-owned artwork. It does not contai
 
 - `AutoBanker.IndependentArcherCap = 100`
 - `AutoBanker.SmartRecruitmentEnabled = true`
-- `AutoBanker.ReservePeasants = 10`
+- `AutoBanker.ReservePeasants = 0`
 - `AutoBanker.AutoRecruitment = true` enables native Bakery-based automatic Beggar recruitment; direct player recruitment with coins remains native.
 - `Economy.TravelMode = false` selects Normal (200 coins); `true` selects Travel (1000 coins).
 - `Economy.WalletModeToggle = Q`

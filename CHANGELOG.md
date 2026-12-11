@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Smart Recruitment now defaults `ReservePeasants` to `0`. Tool demand still reserves one Peasant for each already purchased, unclaimed tool, so setting the idle population buffer to zero does not create excess tool purchases. The bank reserve remains 200.
 - Fixed a persistence-validation regression that rejected Bakery reservations before payment. The previous validator hardcoded `PendingShopType < 15`, while the installed game's `ShopArtisan` value is 15. Validation now uses the installed `PayableShop.ShopType` enum and allows only AutoBanker's supported Scythe, Hammer, Bow and Bakery shop types.
 - AutoBuy now reports campaign identity, ledger validation/deserialization, read, serialization and write failures separately. Repeated persistence diagnostics are throttled. Reversible pre-Pay cleanup and fully confirmed transaction commits retry their ledger write in memory while the durable reservation remains intact; AutoBuy resumes only after that write succeeds. Existing or ambiguous pending transactions are never cleared automatically.
 - Campaign identity resolution reports the specific missing slot, campaign object, start identifier or storage configuration. Newtonsoft.Json and the existing atomic temporary-file + `File.Replace`/`File.Move` flow are unchanged.

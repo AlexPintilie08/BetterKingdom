@@ -192,7 +192,7 @@ namespace BetterKingdom.Collectors
 
             int builderTarget = Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value);
             int independentArcherTarget = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
-            int reservePeasants = Plugin.ReservePeasants == null ? 10 : Math.Max(0, Plugin.ReservePeasants.Value);
+            int reservePeasants = Plugin.ReservePeasants == null ? 0 : Math.Max(0, Plugin.ReservePeasants.Value);
             long escortTarget = (long)Math.Max(0, archers.KnightAttached) + Math.Max(0, archers.AvailableKnightSlots);
             int escortArchers = escortTarget > int.MaxValue ? int.MaxValue : (int)escortTarget;
 
