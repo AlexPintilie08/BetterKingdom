@@ -7,29 +7,49 @@ using UnityEngine;
 namespace BetterKingdom.Collectors
 {
     /// <summary>
-    /// Tracks live, unpicked products that still refer to a native tool shop or Bakery.
-    /// PayableShop.GetItemCount is kept as the authoritative shop-slot count; this registry
-    /// preserves the older population-reservation meaning for products that drift beyond the
-    /// native shop's three-unit slot radius.
+    /// Tracks live, unpicked products linked to a native tool shop or Bakery. Native
+    /// PayableShop.GetItemCount remains authoritative for shop capacity; aggregate reservations
+    /// preserve products that remain linked after native slot pruning.
     /// </summary>
     internal static class NativeShopProductRegistry
     {
         private const float ReconcileSeconds = 8f;
+        private const float FirstRepairDelaySeconds = 4f;
         private const float RetrySeconds = 1f;
+
+        private enum ProductKind : byte { Ignored, Tool, Bread, Ambiguous }
+
+        private struct ProductEntry
+        {
+            internal Droppable Item;
+            internal int ShopId;
+            internal IntPtr ShopPointer;
+            internal ProductKind Kind;
+        }
+
         private sealed class ShopProducts
         {
             internal PayableShop Shop;
             internal IntPtr Pointer;
+            internal Type PrefabType;
+            internal bool IsBakery;
+            internal int Tools;
+            internal int Breads;
+            internal int Ambiguous;
             internal readonly Dictionary<int, Droppable> Items = new Dictionary<int, Droppable>(4);
         }
 
         private static readonly Dictionary<int, ShopProducts> ByShop = new Dictionary<int, ShopProducts>(16);
-        private static readonly Dictionary<int, int> OwnerByItem = new Dictionary<int, int>(32);
+        private static readonly Dictionary<int, ProductEntry> Entries = new Dictionary<int, ProductEntry>(32);
         private static readonly HashSet<int> SeenItems = new HashSet<int>();
         private static readonly List<int> StaleItems = new List<int>(16);
+        private static readonly List<int> ShopItemIds = new List<int>(16);
         private static readonly List<int> StaleShops = new List<int>(8);
         private static bool _ready;
+        private static bool _reconciling;
+        private static bool _needsReconcile;
         private static bool _ambiguousIdentity;
+        private static bool _hasCompletedInitialReconcile;
         private static float _nextReconcile;
         private static string _lastReconcileError;
 
@@ -41,12 +61,16 @@ namespace BetterKingdom.Collectors
         internal static void Reset()
         {
             ByShop.Clear();
-            OwnerByItem.Clear();
+            Entries.Clear();
             SeenItems.Clear();
             StaleItems.Clear();
+            ShopItemIds.Clear();
             StaleShops.Clear();
             _ready = false;
+            _reconciling = false;
+            _needsReconcile = false;
             _ambiguousIdentity = false;
+            _hasCompletedInitialReconcile = false;
             _nextReconcile = 0f;
             _lastReconcileError = null;
         }
@@ -56,40 +80,49 @@ namespace BetterKingdom.Collectors
             if (!Enabled)
             {
                 _ready = false;
+                _needsReconcile = true;
                 _nextReconcile = 0f;
                 return;
             }
-            if (Time.unscaledTime < _nextReconcile) return;
+            if (!_needsReconcile && Time.unscaledTime < _nextReconcile) return;
+
+            _reconciling = true;
+            _ready = false;
+            _needsReconcile = false;
+            _ambiguousIdentity = false;
+            SeenItems.Clear();
             try
             {
                 Il2CppReferenceArray<UnityEngine.Object> found = UnityObjectScanCache.FindObjects<Droppable>(subsystem);
                 if (found == null) throw new InvalidOperationException("Unity returned a null Droppable collection");
-                SeenItems.Clear();
-                _ambiguousIdentity = false;
                 for (int i = 0; i < found.Length; i++)
                 {
                     UnityEngine.Object native = found[i];
                     Droppable item = native == null ? null : native.TryCast<Droppable>();
-                    if (item == null || !TryRegister(item, out int itemId)) continue;
-                    SeenItems.Add(itemId);
+                    if (item != null && TryRegister(item, out int itemId)) SeenItems.Add(itemId);
                 }
 
                 StaleItems.Clear();
-                foreach (KeyValuePair<int, int> pair in OwnerByItem)
+                foreach (KeyValuePair<int, ProductEntry> pair in Entries)
                     if (!SeenItems.Contains(pair.Key)) StaleItems.Add(pair.Key);
                 for (int i = 0; i < StaleItems.Count; i++) RemoveById(StaleItems[i]);
                 StaleItems.Clear();
                 PruneEmptyShops();
                 _ready = true;
+                _needsReconcile = false;
                 _lastReconcileError = null;
-                _nextReconcile = Time.unscaledTime + ReconcileSeconds;
+                _nextReconcile = Time.unscaledTime +
+                    (_hasCompletedInitialReconcile ? ReconcileSeconds : FirstRepairDelaySeconds);
+                _hasCompletedInitialReconcile = true;
             }
             catch (Exception ex)
             {
                 _ready = false;
+                _needsReconcile = true;
                 _lastReconcileError = ex.GetType().Name + ": " + ex.Message;
                 _nextReconcile = Time.unscaledTime + RetrySeconds;
             }
+            finally { _reconciling = false; }
         }
 
         internal static bool TryGetCounts(PayableShop shop, bool bakery, Droppable prefab,
@@ -99,7 +132,7 @@ namespace BetterKingdom.Collectors
             breads = 0;
             reason = null;
             if (!Enabled) { reason = "incremental native shop product registry is disabled"; return false; }
-            if (!_ready)
+            if (!_ready || _needsReconcile)
             {
                 reason = "native shop product registry is not reconciled" +
                     (_lastReconcileError == null ? string.Empty : ": " + _lastReconcileError);
@@ -115,39 +148,17 @@ namespace BetterKingdom.Collectors
             if (!TryGetShopIdentity(shop, out shopId, out shopPointer))
             { reason = "native shop identity is unavailable"; return false; }
             if (!ByShop.TryGetValue(shopId, out ShopProducts products)) return true;
-            if (products.Pointer != shopPointer || products.Shop == null)
-            { reason = "native shop identity changed before product reconciliation"; return false; }
-
-            StaleItems.Clear();
-            foreach (KeyValuePair<int, Droppable> pair in products.Items)
+            if (products.Pointer != shopPointer || products.Shop == null || products.IsBakery != bakery ||
+                products.PrefabType != prefab.GetType())
             {
-                Droppable item = pair.Value;
-                try
-                {
-                    if (item == null || item.gameObject == null || !item.gameObject.activeInHierarchy ||
-                        item.pickedUp || item.parentShopRef != shop)
-                    { StaleItems.Add(pair.Key); continue; }
-
-                    bool itemIsTool = item.TryCast<DroppableTool>() != null;
-                    if (bakery)
-                    {
-                        if (itemIsTool || item.GetType() != prefab.GetType())
-                        { reason = "active Bakery product type does not match the native bread prefab; instanceId=" + pair.Key; return false; }
-                        breads++;
-                    }
-                    else if (itemIsTool)
-                    {
-                        tools++;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    reason = "shop-linked product could not be validated; instanceId=" + pair.Key + "; " + ex.GetType().Name + ": " + ex.Message;
-                    return false;
-                }
+                RequestReconcile();
+                reason = "native shop identity or prefab metadata changed; product counts are being reconciled";
+                return false;
             }
-            for (int i = 0; i < StaleItems.Count; i++) RemoveById(StaleItems[i]);
-            StaleItems.Clear();
+            if (products.Ambiguous > 0)
+            { reason = "an active Bakery product type does not match the current native bread prefab"; return false; }
+            tools = products.Tools;
+            breads = products.Breads;
             return true;
         }
 
@@ -155,7 +166,7 @@ namespace BetterKingdom.Collectors
         {
             if (!Enabled || item == null) return;
             try { TryRegister(item, out _); }
-            catch { }
+            catch { RequestReconcile(); }
         }
 
         internal static void Remove(Droppable item)
@@ -164,13 +175,11 @@ namespace BetterKingdom.Collectors
             try
             {
                 int id = item.GetInstanceID();
-                if (id != 0 && OwnerByItem.TryGetValue(id, out int ownerId) &&
-                    ByShop.TryGetValue(ownerId, out ShopProducts products) &&
-                    products.Items.TryGetValue(id, out Droppable existing) &&
-                    (existing == null || NativeObjectIdentity.Get(existing) == NativeObjectIdentity.Get(item)))
+                if (id == 0 || !Entries.TryGetValue(id, out ProductEntry entry)) return;
+                if (entry.Item == null || NativeObjectIdentity.Get(entry.Item) == NativeObjectIdentity.Get(item))
                     RemoveById(id);
             }
-            catch { }
+            catch { RequestReconcile(); }
         }
 
         private static bool TryRegister(Droppable item, out int itemId)
@@ -178,30 +187,94 @@ namespace BetterKingdom.Collectors
             itemId = 0;
             if (item == null || item.gameObject == null || !item.gameObject.activeInHierarchy || item.pickedUp) return false;
             PayableShop shop = item.parentShopRef;
-            if (shop == null || !IsRelevantShop(shop)) return false;
+            if (shop == null || shop.gameObject == null) return false;
+
+            bool bakery = shop.GetComponent<Baker>() != null;
+            string tag = shop.gameObject.tag;
+            if (!bakery && tag != "ShopScythe" && tag != "ShopHammer" && tag != "ShopBow") return false;
+            Droppable prefab = shop.itemPrefab;
+            if (prefab == null) return false;
+
             itemId = item.GetInstanceID();
             if (itemId == 0)
             {
                 _ambiguousIdentity = true;
                 return false;
             }
-            if (!TryGetShopIdentity(shop, out int shopId, out IntPtr shopPointer)) return false;
-            if (OwnerByItem.TryGetValue(itemId, out int priorOwner) && priorOwner != shopId) RemoveById(itemId);
-            if (!ByShop.TryGetValue(shopId, out ShopProducts products) || products.Pointer != shopPointer || products.Shop == null)
+            int shopId;
+            IntPtr shopPointer;
+            if (!TryGetShopIdentity(shop, out shopId, out shopPointer)) return false;
+
+            bool isTool = item.TryCast<DroppableTool>() != null;
+            ProductKind kind = bakery
+                ? (isTool || item.GetType() != prefab.GetType() ? ProductKind.Ambiguous : ProductKind.Bread)
+                : (isTool ? ProductKind.Tool : ProductKind.Ignored);
+
+            if (Entries.TryGetValue(itemId, out ProductEntry previous))
             {
-                products = new ShopProducts { Shop = shop, Pointer = shopPointer };
-                ByShop[shopId] = products;
+                bool sameObject = previous.Item != null && NativeObjectIdentity.Get(previous.Item) == NativeObjectIdentity.Get(item);
+                if (sameObject && previous.ShopId == shopId && previous.ShopPointer == shopPointer && previous.Kind == kind &&
+                    ByShop.TryGetValue(shopId, out ShopProducts current) && current.Pointer == shopPointer &&
+                    current.IsBakery == bakery && current.PrefabType == prefab.GetType())
+                    return true;
+                RemoveById(itemId);
             }
-            products.Items[itemId] = item;
-            OwnerByItem[itemId] = shopId;
+
+            if (kind == ProductKind.Ignored) return false;
+            if (!ByShop.TryGetValue(shopId, out ShopProducts products))
+            {
+                products = new ShopProducts { Shop = shop, Pointer = shopPointer, PrefabType = prefab.GetType(), IsBakery = bakery };
+                ByShop.Add(shopId, products);
+            }
+            else if (products.Pointer != shopPointer || products.IsBakery != bakery || products.PrefabType != prefab.GetType())
+            {
+                ResetShop(shopId);
+                products = new ShopProducts { Shop = shop, Pointer = shopPointer, PrefabType = prefab.GetType(), IsBakery = bakery };
+                ByShop[shopId] = products;
+                if (!_reconciling) RequestReconcile();
+            }
+
+            products.Items.Add(itemId, item);
+            ProductEntry entry = new ProductEntry { Item = item, ShopId = shopId, ShopPointer = shopPointer, Kind = kind };
+            Entries[itemId] = entry;
+            AddCount(products, kind, 1);
             return true;
         }
 
-        private static bool IsRelevantShop(PayableShop shop)
+        private static void AddCount(ShopProducts products, ProductKind kind, int delta)
         {
-            if (shop == null || shop.gameObject == null) return false;
-            string tag = shop.gameObject.tag;
-            return tag == "ShopScythe" || tag == "ShopHammer" || tag == "ShopBow" || shop.GetComponent<Baker>() != null;
+            if (kind == ProductKind.Tool) products.Tools += delta;
+            else if (kind == ProductKind.Bread) products.Breads += delta;
+            else if (kind == ProductKind.Ambiguous) products.Ambiguous += delta;
+        }
+
+        private static void RemoveById(int itemId)
+        {
+            if (!Entries.TryGetValue(itemId, out ProductEntry entry)) return;
+            Entries.Remove(itemId);
+            if (!ByShop.TryGetValue(entry.ShopId, out ShopProducts products)) return;
+            products.Items.Remove(itemId);
+            AddCount(products, entry.Kind, -1);
+            if (products.Items.Count == 0) ByShop.Remove(entry.ShopId);
+        }
+
+        private static void ResetShop(int shopId)
+        {
+            if (!ByShop.TryGetValue(shopId, out ShopProducts products)) return;
+            ShopItemIds.Clear();
+            foreach (KeyValuePair<int, Droppable> pair in products.Items) ShopItemIds.Add(pair.Key);
+            for (int i = 0; i < ShopItemIds.Count; i++) Entries.Remove(ShopItemIds[i]);
+            ShopItemIds.Clear();
+            ByShop.Remove(shopId);
+        }
+
+        private static void PruneEmptyShops()
+        {
+            StaleShops.Clear();
+            foreach (KeyValuePair<int, ShopProducts> pair in ByShop)
+                if (pair.Value.Shop == null || pair.Value.Items.Count == 0) StaleShops.Add(pair.Key);
+            for (int i = 0; i < StaleShops.Count; i++) ByShop.Remove(StaleShops[i]);
+            StaleShops.Clear();
         }
 
         private static bool TryGetShopIdentity(PayableShop shop, out int id, out IntPtr pointer)
@@ -218,20 +291,11 @@ namespace BetterKingdom.Collectors
             catch { return false; }
         }
 
-        private static void RemoveById(int itemId)
+        private static void RequestReconcile()
         {
-            if (!OwnerByItem.TryGetValue(itemId, out int ownerId)) return;
-            OwnerByItem.Remove(itemId);
-            if (ByShop.TryGetValue(ownerId, out ShopProducts products)) products.Items.Remove(itemId);
-        }
-
-        private static void PruneEmptyShops()
-        {
-            StaleShops.Clear();
-            foreach (KeyValuePair<int, ShopProducts> pair in ByShop)
-                if (pair.Value.Shop == null || pair.Value.Items.Count == 0) StaleShops.Add(pair.Key);
-            for (int i = 0; i < StaleShops.Count; i++) ByShop.Remove(StaleShops[i]);
-            StaleShops.Clear();
+            _ready = false;
+            _needsReconcile = true;
+            _nextReconcile = 0f;
         }
     }
 

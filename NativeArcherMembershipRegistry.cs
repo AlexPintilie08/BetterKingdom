@@ -16,9 +16,12 @@ namespace BetterKingdom.Collectors
         {
             internal Archer Archer;
             internal IntPtr Pointer;
+            internal int OwnerGameObjectId;
+            internal bool OwnerAmbiguous;
         }
 
         private static readonly Dictionary<int, Entry> Members = new Dictionary<int, Entry>(128);
+        private static readonly Dictionary<int, Entry> MembersByOwnerGameObject = new Dictionary<int, Entry>(128);
         private static IntPtr _kingdomPointer;
         private static bool _ready;
         private static float _nextRefresh;
@@ -31,6 +34,7 @@ namespace BetterKingdom.Collectors
         internal static void Reset()
         {
             Members.Clear();
+            MembersByOwnerGameObject.Clear();
             _kingdomPointer = IntPtr.Zero;
             _ready = false;
             _nextRefresh = 0f;
@@ -57,6 +61,38 @@ namespace BetterKingdom.Collectors
             catch { return false; }
         }
 
+        internal static bool TryResolvePlayerOwner(Kingdom kingdom, GameObject ownerObject,
+            out Archer archer, out bool isMember)
+        {
+            archer = null;
+            isMember = false;
+            if (!Enabled || kingdom == null || ownerObject == null) return false;
+            try
+            {
+                IntPtr kingdomPointer = NativeObjectIdentity.Get(kingdom);
+                if (kingdomPointer == IntPtr.Zero) return false;
+                if (!_ready || _kingdomPointer != kingdomPointer || Time.unscaledTime >= _nextRefresh)
+                    if (!Refresh(kingdom, kingdomPointer)) return false;
+
+                int ownerId = ownerObject.GetInstanceID();
+                if (ownerId == 0) return false;
+                if (!MembersByOwnerGameObject.TryGetValue(ownerId, out Entry entry)) return true;
+                if (entry.OwnerAmbiguous) return false;
+                if (entry.Archer == null || entry.Pointer != NativeObjectIdentity.Get(entry.Archer) ||
+                    entry.OwnerGameObjectId != ownerId || entry.Archer.gameObject != ownerObject)
+                {
+                    MembersByOwnerGameObject.Remove(ownerId);
+                    if (entry.Archer != null) Members.Remove(entry.Archer.GetInstanceID());
+                    _nextRefresh = 0f;
+                    return false;
+                }
+                archer = entry.Archer;
+                isMember = true;
+                return true;
+            }
+            catch { return false; }
+        }
+
         internal static void OnAdded(Kingdom kingdom, Archer archer)
         {
             if (!Enabled || !_ready || kingdom == null || archer == null) return;
@@ -65,7 +101,13 @@ namespace BetterKingdom.Collectors
                 if (NativeObjectIdentity.Get(kingdom) != _kingdomPointer) return;
                 int id = archer.GetInstanceID();
                 IntPtr pointer = NativeObjectIdentity.Get(archer);
-                if (id != 0 && pointer != IntPtr.Zero) Members[id] = new Entry { Archer = archer, Pointer = pointer };
+                int ownerId = archer.gameObject == null ? 0 : archer.gameObject.GetInstanceID();
+                if (id != 0 && pointer != IntPtr.Zero && ownerId != 0)
+                {
+                    var entry = new Entry { Archer = archer, Pointer = pointer, OwnerGameObjectId = ownerId };
+                    Members[id] = entry;
+                    AddOwnerMapping(ownerId, entry);
+                }
             }
             catch { }
         }
@@ -79,7 +121,15 @@ namespace BetterKingdom.Collectors
                 int id = archer.GetInstanceID();
                 IntPtr pointer = NativeObjectIdentity.Get(archer);
                 if (id != 0 && Members.TryGetValue(id, out Entry entry) && entry.Pointer == pointer)
+                {
                     Members.Remove(id);
+                    if (entry.OwnerGameObjectId != 0 && MembersByOwnerGameObject.TryGetValue(entry.OwnerGameObjectId, out Entry ownerEntry) &&
+                        (ownerEntry.OwnerAmbiguous || ownerEntry.Pointer == pointer))
+                    {
+                        MembersByOwnerGameObject.Remove(entry.OwnerGameObjectId);
+                        if (ownerEntry.OwnerAmbiguous) _nextRefresh = 0f;
+                    }
+                }
             }
             catch { }
         }
@@ -91,6 +141,7 @@ namespace BetterKingdom.Collectors
                 var archers = kingdom.Archers;
                 if (archers == null) return false;
                 Members.Clear();
+                MembersByOwnerGameObject.Clear();
 #if BETTERKINGDOM_MACOS
                 foreach (Archer archer in archers) Add(archer);
 #else
@@ -108,6 +159,7 @@ namespace BetterKingdom.Collectors
                 _ready = false;
                 _kingdomPointer = IntPtr.Zero;
                 Members.Clear();
+                MembersByOwnerGameObject.Clear();
                 _nextRefresh = Time.unscaledTime + 1f;
                 return false;
             }
@@ -118,7 +170,31 @@ namespace BetterKingdom.Collectors
             if (archer == null) return;
             int id = archer.GetInstanceID();
             IntPtr pointer = NativeObjectIdentity.Get(archer);
-            if (id != 0 && pointer != IntPtr.Zero) Members[id] = new Entry { Archer = archer, Pointer = pointer };
+            int ownerId = archer.gameObject == null ? 0 : archer.gameObject.GetInstanceID();
+            if (id != 0 && pointer != IntPtr.Zero && ownerId != 0)
+            {
+                var entry = new Entry { Archer = archer, Pointer = pointer, OwnerGameObjectId = ownerId };
+                Members[id] = entry;
+                AddOwnerMapping(ownerId, entry);
+            }
+        }
+
+        private static void AddOwnerMapping(int ownerId, Entry entry)
+        {
+            if (MembersByOwnerGameObject.TryGetValue(ownerId, out Entry existing))
+            {
+                if (existing.OwnerAmbiguous) return;
+                if (existing.Pointer != entry.Pointer)
+                {
+                    MembersByOwnerGameObject[ownerId] = new Entry
+                    {
+                        OwnerGameObjectId = ownerId,
+                        OwnerAmbiguous = true
+                    };
+                    return;
+                }
+            }
+            MembersByOwnerGameObject[ownerId] = entry;
         }
     }
 

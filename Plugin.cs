@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.5.0")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.5.1")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -92,8 +92,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.5.0-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.5.0-alpha.1 (metadata 2.5.0).", true);
+                SmokeLog.StartSession("2.5.1-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.5.1-alpha.1 (metadata 2.5.1).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -311,7 +311,7 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.5.0-alpha.1 loaded; native shop-product registry=" +
+            Log.LogInfo("Better Kingdom 2.5.1-alpha.1 loaded; native shop-product registry=" +
                 (EnableNativeShopProductRegistry.Value ? "enabled (8-second repair scan)" : "disabled (compatibility scan)") +
                 "; native Archer membership cache=" + (EnableNativeArcherMembershipCache.Value ? "enabled (8-second refresh)" : "disabled (native list scan)") +
                 "; native defensive positions use collider-safe Archer slots and Knight targets; profiler=" +
@@ -334,7 +334,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.5.0-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.5.1-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");

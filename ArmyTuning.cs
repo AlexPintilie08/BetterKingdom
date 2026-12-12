@@ -177,14 +177,21 @@ namespace BetterKingdom.Collectors
             try
             {
                 if (Plugin.ArrowDamageMultiplier.Value <= 0f || arrow.archer == null) return 0;
-                Archer owner = arrow.archer.GetComponent<Archer>();
-                if (owner == null || !Managers.InstExists) return 0;
+                if (!Managers.InstExists) return 0;
                 Managers managers = Managers.Inst;
                 Kingdom kingdom = managers == null ? null : managers.kingdom;
-                if (kingdom == null || kingdom.Archers == null) return 0;
+                if (kingdom == null) return 0;
+                Archer owner;
                 bool isPlayerArcher;
-                if (!NativeArcherMembershipRegistry.TryContains(kingdom, owner, out isPlayerArcher))
-                    isPlayerArcher = kingdom.Archers.Contains(owner);
+                if (!NativeArcherMembershipRegistry.TryResolvePlayerOwner(kingdom, arrow.archer,
+                    out owner, out isPlayerArcher))
+                {
+                    if (kingdom.Archers == null) return 0;
+                    owner = arrow.archer.GetComponent<Archer>();
+                    if (owner == null) return 0;
+                    if (!NativeArcherMembershipRegistry.TryContains(kingdom, owner, out isPlayerArcher))
+                        isPlayerArcher = kingdom.Archers.Contains(owner);
+                }
                 if (!isPlayerArcher) return 0;
                 int original = arrow.hitDamage;
                 if (!ArmyIntegrationRules.TryScaleDamage(original, Plugin.ArrowDamageMultiplier.Value, out int scaled)) return 0;

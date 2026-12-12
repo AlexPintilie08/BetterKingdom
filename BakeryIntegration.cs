@@ -208,8 +208,9 @@ namespace BetterKingdom.Collectors
 
                             for (int i = 0; i < assignmentBudget; i++)
                             {
-                                stock = Math.Max(0, shop.GetItemCount());
-                                nativeCapacity = Math.Min(Math.Max(0, baker.maxBeggars), stock);
+                                // ComeToBaker only removes the Beggar from its camp; AddBeggar
+                                // only updates Baker._beggars. Neither changes shop slots inside
+                                // this synchronous pass, so reuse the one live native stock read.
                                 if (reservations.Count >= nativeCapacity) break;
 
                                 Beggar beggar = null;

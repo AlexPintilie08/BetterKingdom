@@ -629,6 +629,7 @@ namespace BetterKingdom.Collectors
                     .Append("; Bakery assignments=").Append(_bakeryAssignments.ToString(CultureInfo.InvariantCulture))
                     .Append("; Bakery en-route/reservations=").Append(_bakeryBeggarsEnRoute.ToString(CultureInfo.InvariantCulture))
                     .Append('/').Append(_bakeryReservations.ToString(CultureInfo.InvariantCulture));
+                AppendSessionContext(line);
                 line.Append("; FastTime=").Append(FastTimeController.MultiplierLabel)
                     .Append("; Unity timeScale=").Append(Time.timeScale.ToString("F2", CultureInfo.InvariantCulture));
 
@@ -686,6 +687,41 @@ namespace BetterKingdom.Collectors
             }
             catch (Exception ex)
             { Plugin.LogSource?.LogWarning("Performance diagnostic sample was skipped: " + ex.GetType().Name); }
+        }
+
+        private static void AppendSessionContext(StringBuilder line)
+        {
+            try
+            {
+                if (!Managers.InstExists)
+                {
+                    line.Append("; session island=unavailable; player-coins=unavailable");
+                    return;
+                }
+
+                Managers managers = Managers.Inst;
+                Game game = managers == null ? null : managers.game;
+                Kingdom kingdom = managers == null ? null : managers.kingdom;
+                line.Append("; session island=")
+                    .Append(game == null ? "unavailable" : game.currentLand.ToString(CultureInfo.InvariantCulture))
+                    .Append("; player-coins p1=").Append(ReadPlayerCoins(kingdom == null ? null : kingdom.playerOne))
+                    .Append(" p2=").Append(ReadPlayerCoins(kingdom == null ? null : kingdom.playerTwo));
+            }
+            catch
+            {
+                line.Append("; session island=unavailable; player-coins=unavailable");
+            }
+        }
+
+        private static string ReadPlayerCoins(Player player)
+        {
+            try
+            {
+                if (player == null) return "none";
+                Wallet wallet = player.wallet;
+                return wallet == null ? "none" : wallet.Coins.ToString(CultureInfo.InvariantCulture);
+            }
+            catch { return "unavailable"; }
         }
 
         private static string BuildOverlayText(int frameSampleCount, long managedHeapBytes,
