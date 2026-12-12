@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.4.0")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.5.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -30,6 +30,7 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<float> CoinBagScaleValue;
         internal static ConfigEntry<int> IndependentArcherCap;
         internal static ConfigEntry<bool> EnablePerformanceDiagnostics, EnableGreedDiagnostics;
+        internal static ConfigEntry<bool> EnableNativeShopProductRegistry, EnableNativeArcherMembershipCache;
         internal static ConfigEntry<KeyboardShortcut> PerformanceOverlayKey;
         internal static ConfigEntry<bool> DiagnosticRunSmartArchers;
         internal static ConfigEntry<bool> DiagnosticRunSmartWorkersGeo, DiagnosticRunSmartWorkersDispatch;
@@ -91,8 +92,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.4.0-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.4.0-alpha.1 (metadata 2.4.0).", true);
+                SmokeLog.StartSession("2.5.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.5.0-alpha.1 (metadata 2.5.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -132,6 +133,10 @@ namespace BetterKingdom.Collectors
                 "Toggle the optional profiler overlay. The native DebugTools P pause key is detected and left to the game; choose another key if P is reserved.");
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
                 "Opt-in read-only event log for native Director.ScheduleWaveToday calls and the currently active portal snapshot; does not alter or generate waves.");
+            EnableNativeShopProductRegistry = Config.Bind("NativePerformance", "EnableShopProductRegistry", true,
+                "Track active, unpicked native shop products through AddItem, pickup and enable/disable lifecycle hooks; reconciles a Unity Droppable snapshot every 8 seconds. PayableShop.GetItemCount remains authoritative for native shop capacity. Disable to use the compatibility scan every AutoBanker evaluation.");
+            EnableNativeArcherMembershipCache = Config.Bind("NativePerformance", "EnableArcherMembershipCache", true,
+                "Use native Kingdom.AddArcher/RemoveArcher lifecycle events and an 8-second native-list refresh for O(1) arrow-owner membership checks; disable to use Kingdom.Archers.Contains for every impact.");
             const string isolationDescription = "A/B diagnostic isolation gate. Defaults true to preserve v1.9.48 behavior. Set while the game is closed and restart; native Harmony hooks are never removed during invocation.";
             DiagnosticRunSmartArchers = Config.Bind("Diagnostics", "RunSmartArchers", true, isolationDescription);
             DiagnosticRunSmartWorkersGeo = Config.Bind("Diagnostics", "RunSmartWorkersGeo", true, isolationDescription);
@@ -306,7 +311,10 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.3.2-alpha.1 loaded; native defensive positions use collider-safe Archer slots and Knight targets; profiler=" +
+            Log.LogInfo("Better Kingdom 2.5.0-alpha.1 loaded; native shop-product registry=" +
+                (EnableNativeShopProductRegistry.Value ? "enabled (8-second repair scan)" : "disabled (compatibility scan)") +
+                "; native Archer membership cache=" + (EnableNativeArcherMembershipCache.Value ? "enabled (8-second refresh)" : "disabled (native list scan)") +
+                "; native defensive positions use collider-safe Archer slots and Knight targets; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
                     ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
@@ -326,7 +334,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.3.2-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.5.0-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
@@ -410,6 +418,8 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Unity object scan cache cleanup failed: " + ex.GetType().Name); }
             try { NativeShopRegistry.Reset(); }
             catch (Exception ex) { Log.LogWarning("Native shop registry cleanup failed: " + ex.GetType().Name); }
+            try { NativeArcherMembershipRegistry.Reset(); }
+            catch (Exception ex) { Log.LogWarning("Native Archer membership cleanup failed: " + ex.GetType().Name); }
             try { if (Harmony != null) Harmony.UnpatchSelf(); }
             catch (Exception ex) { Log.LogWarning("Harmony cleanup failed: " + ex.GetType().Name); }
             DayClockRenderer.Reset();

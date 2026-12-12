@@ -4,10 +4,10 @@
     <TargetFramework Condition="'$(BetterKingdomPlatform)' == 'macOS'">netstandard2.1</TargetFramework>
     <AssemblyName>BetterKingdom</AssemblyName>
     <RootNamespace>BetterKingdom.Collectors</RootNamespace>
-    <Version>2.4.0-alpha.1</Version>
-    <AssemblyVersion>2.4.0.0</AssemblyVersion>
-    <FileVersion>2.4.0.0</FileVersion>
-    <InformationalVersion>2.4.0-alpha.1</InformationalVersion>
+    <Version>2.5.0-alpha.1</Version>
+    <AssemblyVersion>2.5.0.0</AssemblyVersion>
+    <FileVersion>2.5.0.0</FileVersion>
+    <InformationalVersion>2.5.0-alpha.1</InformationalVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
@@ -66,6 +66,8 @@
     <Compile Include="BankBalanceResolver.cs" />
     <Compile Include="UnityObjectScanCache.cs" />
     <Compile Include="NativeShopRegistry.cs" />
+    <Compile Include="NativeShopProductRegistry.cs" />
+    <Compile Include="NativeArcherMembershipRegistry.cs" />
     <Compile Include="WallIntegrityRules.cs" />
     <Compile Include="BepInExMonoCompatibility.cs" />
   </ItemGroup>

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.5.0-alpha.1 — 2026-12-12
+
+### Native hot-path corrections
+
+- Confirmed from the installed Mono `Assembly-CSharp.dll` that `PayableShop.GetItemCount()` is not equivalent to the previous live `Droppable.parentShopRef` inventory. With world authority it clears native slots for picked-up/inactive products and for products more than 3 units away on X; the product can still be active, unpicked and linked to its shop. AutoBanker now tracks outstanding shop-linked products through native `AddItem`, `OnEnable`/`OnDisable` and pickup hooks, with an eight-second repair scan. Native `GetItemCount()` remains authoritative for shop capacity; product reservations remain separate.
+- Replaced the per-impact `Kingdom.Archers.Contains(owner)` walk in arrow-damage tuning with a native Archer-membership registry fed by `Kingdom.AddArcher`/`RemoveArcher` and refreshed from `Kingdom.Archers` every eight seconds. Damage is still changed only for an owner in the native Archer collection; the original list check remains the fallback if the cache cannot initialize.
+- Added independent `NativePerformance.EnableShopProductRegistry` and `NativePerformance.EnableArcherMembershipCache` switches. Disabling them selects the compatibility scans.
+
+### Native systems audited without speculative changes
+
+- `CurrencyBag` already pools `BagCurrency` in native per-currency stacks, and its base currency component has no Update/FixedUpdate/LateUpdate. No coin body, collider, sleeping, count, visual, scale, gem, audio or capacity behavior was changed.
+- `Mover.Update`, `Mover.SetGoal`, `Archer.Update`, `Knight.Update`, `Arrow.TryDamage`, `Arrow.LateUpdate`, `ArrowAttack.BestShot`, `StateMachine.Update`, and the Baker/Beggar assignment coroutine were inspected. Native path checks, state transitions, collision, shooting, animation, rendering and audio were left intact where equivalence could not be established statically.
+- Profiling records were unavailable: no active game session was observed and no Xcode, game launch, tests, harness, smoke run or gameplay was used. No FPS, P95/P99, CPU, GC or energy improvement is claimed.
+
+### Delivery
+
+- BepInEx metadata version: `2.5.0`; package label: `2.5.0-alpha.1`.
+- Release is compiled against the installed 2.5.3/build 27314101 Unity Mono assemblies. The DLL hash, install backup and manual validation limits are recorded in [MACOS_PORT.md](MACOS_PORT.md).
+
 ## 2.4.0-alpha.1 — 2026-12-12
 
 ### Static performance changes

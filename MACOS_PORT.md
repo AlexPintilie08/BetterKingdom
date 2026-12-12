@@ -1,5 +1,57 @@
 # macOS Apple Silicon port status
 
+## Native Engine Performance Overhaul — 2.5.0-alpha.1 — 2026-12-12
+
+### Target and baseline
+
+- Installed target: Kingdom Two Crowns 2.5.3, Steam build `27314101` / revision `25987`, Unity `6000.3.8f1`, Mono on Apple Silicon. BepInEx is 5.4.23.6.
+- Source baseline: v1.9.63, commit `97b44ade93cb075121041aeadeeb6856eabdb780`, branch `macos-port`. The recovery bundle for Better Kingdom 2.4.0-alpha.1 is `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.4.0-alpha.1-baseline-before-2.5.0-20261212/betterkingdom-macos-port-97b44ad.bundle`, SHA-256 `9dffe5733fea4155f9726ae0c7a9459cccb70a443f5f6c2345c9e040d3dc1cf8`.
+- Native analysis reads the installed `Assembly-CSharp.dll` with the Mono.Cecil copy already present in BepInEx. This is static IL inspection; the game code was not executed.
+- The game process was closed during build and install. The game was not started, no automated tests/harness/smoke run was performed, no saves or Unity assets were modified, and no new app/tool was installed.
+
+### Implemented Better Kingdom hot-path changes
+
+| Area | Status | Before → after | Frequency / bound | Native behavior retained |
+|---|---|---|---|---|
+| AutoBanker shop products | **IMPLEMENTED** | `Droppable` scene-wide discovery on every AutoBuy stock evaluation → lifecycle-maintained shop-linked product registry with repair reconciliation. | Per evaluation work is proportional to products attached to the active target shops, `O(T)`; O(1) updates on AddItem, pickup and enable/disable. Full `Droppable` scene scan is bounded to every 8 seconds, plus scene/island context changes. | Native `PayableShop.GetItemCount()` still provides current slot capacity and performs its native >3-unit X-distance pruning. Product reservations separately count active, unpicked products whose `parentShopRef` still points at the shop, including drifted products. Native payment, product callback, price, bank/wallet reconciliation, persistence and rollback remain live. |
+| Arrow owner membership | **IMPLEMENTED** | `Kingdom.Archers.Contains(owner)` list walk for every damage multiplier adjustment, `O(A)` per eligible impact → dictionary membership lookup, `O(1)`. | Native collection seed / repair refresh is `O(A)` once on use or context change and every 8 seconds; native AddArcher/RemoveArcher hooks maintain changes between refreshes. If disabled/unavailable, it falls back to native `Contains`. | The actual `Kingdom.Archers` collection is still the source. Damage formula, eligibility, trajectory, fire rate, hit filtering and damage timing are unchanged. |
+| Toggle gates | **IMPLEMENTED** | No independent controls for these two changes → per-setting `NativePerformance` switches. | `EnableShopProductRegistry=true`; `EnableArcherMembershipCache=true`; both can be disabled while the game is closed and use compatibility paths. | No global Harmony hook removal or broad performance mode was added. |
+| Native CurrencyBag | **NOT IMPLEMENTED** | No modification. | — | Native per-currency `Stack<BagCurrency>` pooling is already present; no `BagCoin` type exists in this build's assembly. Coin count, object scale `0.14`, gems, Rigidbody2D, colliders and bag visuals remain unchanged. |
+| Native AI, movement, physics, rendering/audio | **NOT IMPLEMENTED** | Inspected, no behavior-equivalent structural change established from static source alone. | — | Native `Update`/state machine, path blocker, collision, animator, sound and quality behavior are untouched. |
+
+| Subsystem | Status | What 2.5 changes | Remaining validation / risk |
+|---|---|---|---|
+| Physics2D | **NOT IMPLEMENTED** | No queries, contact filtering, body sleeping, collision layers, fixed timestep or solver settings changed. | Physics profiling and collision/wake behavior need a live gameplay capture before changes. |
+| Currency simulation | **PARTIAL** | Native pooling was inspected; Better Kingdom now fixes only the AutoBanker product inventory semantic mismatch. | No wallet coin rigidbody, collision, sleep, visual spawn/despawn or bulk transfer changes. |
+| NPC AI | **PARTIAL** | The per-arrow native Archer membership lookup is cached; other existing Better Kingdom population/recruitment optimizations remain. | No native NPC scan throttling, shared threat snapshots, spatial index or reaction-delay change. |
+| Movement/pathfinding | **NOT IMPLEMENTED** | Duplicate-looking `SetGoal` calls were kept because they update native goal/Haglet/wait state. | No pathfinding cache, arrival shortcut, movement throttling or 5×-specific adjustment. |
+| Combat/projectiles | **PARTIAL** | Owner-membership check is O(1) with lifecycle updates and bounded native refresh. | Projectile pooling, flight checks, target selection, collision, damage timing and cadence remain native; 100+ Archer gameplay still needs manual profiling. |
+| Rendering/animation | **NOT IMPLEMENTED** | No culling, animator, batching, sorting, quality or HUD sampling changes. | Need a frame/GPU capture before changing off-screen work. |
+| Managed/native memory | **PARTIAL** | Product and archer identity registries reuse bounded dictionaries/lists; previous 2.4 buffer/allocation improvements remain. | No claim of lower native memory or total allocations; verify cache sizes and GC in live profiler. |
+| Audio | **NOT IMPLEMENTED** | No source suppression, sound rate limit or native audio modification. | The requested static assembly/logs did not prove repeated automated transfer sounds or live source contention. |
+| Fast Time | **PARTIAL** | Existing guarded 1×/2×/5× controls and unscaled automation schedules remain unchanged. | No change to native systems that scale with time or to physics-step scheduling; validate 5× behavior manually. |
+| AutoBanker/NPC Banking | **PARTIAL** | AutoBanker now distinguishes outstanding products from native shop slots; payment, reserve, reconciliation and rollback remain. | NPC Banking was not changed; verify AutoBuy after drifted/unpicked products and island transitions in a manual save copy. |
+| Adaptive budget/profiling | **PARTIAL** | Existing opt-in profiler and bounded module schedules remain; no new shared scheduler or profiling claim. | No P50/P95/P99, CPU, allocations, GPU or power measurements were available. |
+
+### Static findings and deferred subsystems
+
+- `PayableShop.GetItemCount()` is a native slot count, not a count of every live shop-linked product. Its 69-instruction body checks the local world-authority flag and, with authority, clears `_items[i]` for picked-up/inactive objects or when `abs(item.x - shop.x) > 3`; otherwise it increments the slot count. `Droppable.set_pickedUp(true)` calls `NotifyDroppableCollected` before clearing `parentShopRef`. That supports tracking product reservations independently from shop slots.
+- `Archer.Update` is 63 IL instructions and `Knight.Update` is 69. `Mover.Update` is 319 and reads movement-block/path-block state, velocity, arrival/rubber-band state, facing and animation. `Mover.SetGoal(position)` is 26 instructions and also changes `goalMode`, moving-to-goal Haglet state and the returned wait condition. Duplicate-looking goal calls can therefore have native side effects; no generic AI throttle or SetGoal suppression was added.
+- `Arrow.TryDamage` is 58 instructions and delegates filtering and delivery to `Damageable`; `Arrow.LateUpdate` is 61 and reads Rigidbody2D velocity, ground collider state and splash/despawn logic. `ArrowAttack.BestShot` queries the target collider and Rigidbody2D velocity. Apart from the owner-membership lookup, combat logic was unchanged.
+- `CurrencyBag` already pools `BagCurrency`. `DespawnCurrency` removes a coin from `_currencyObjects`, deactivates it, and pushes it onto its currency stack. `SpawnCurrency` instantiates only if that stack is empty, then resets visuals and reuses the object. Base `BagCurrency` has no Update/FixedUpdate/LateUpdate method, but it does have two colliders and a Rigidbody2D. Sleeping or disabling these bodies without seeing live wake/reset behavior is not justified, so no physics or coin visual patch was applied.
+- Native `Baker.CallBeggars` waits `callBeggarInterval`, checks `_beggars.Count` against `maxBeggars` and `PayableShop.GetItemCount()`, selects the nearest Beggar and calls `ComeToBaker`. Existing Better Kingdom assignment logic retains those native capacity, bread and NPC paths.
+- No gameplay trace existed. `xctrace` was unavailable because Xcode is absent; the game was not running, so process sampling was not used. Existing profiler settings remain opt-in. There are no measured FPS, frame-time percentiles, CPU/GC, memory or energy gains in this report.
+
+### Build, installation, backup and delivery
+
+- Release command: `dotnet build BetterKingdom.Collectors.csproj -c Release -p:BetterKingdomPlatform=macOS -p:ManagedPath='<installed game>/KingdomTwoCrowns.app/Contents/Resources/Data/Managed' -p:BepInExRoot='<installed game>' -o /tmp/betterkingdom-2.5.0-alpha.1-release`. Result and SHA-256 are recorded after final build.
+- Result: **0 warnings, 0 errors**. `BetterKingdom.dll` SHA-256 `2ebac9c9bdd69b7703dc93be064fa8f78dbae7a3d873f04f07f2e33fe83fd0e9`; `BetterKingdom.deps.json` SHA-256 `485ce9f822676e0cd2678b6445cb99232823e883d282a41fe2872e3eee8dfdea`. The BepInEx metadata is `2.5.0`; package version is `2.5.0-alpha.1`.
+- After a process check found only the check shell/rg and no game executable, installed the Release DLL and matching `.deps.json` to `BepInEx/plugins/BetterKingdom`. Both installed hashes match the artifact. A recursive plugin search finds exactly one `BetterKingdom.dll`.
+- Before installation, preserved the previous plugin directory and active config at `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.4.0-alpha.1-before-2.5.0-alpha.1-20261212`. `SHA256SUMS` verifies the previous 2.4 DLL, dependency manifest and config. [`restore.sh`](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.4.0-alpha.1-before-2.5.0-alpha.1-20261212/restore.sh>) restores them only when `KingdomTwoCrowns` is closed.
+- The active config changed only its generated plugin-version comment and added `[NativePerformance]` with both new options enabled. Previous setting values were retained. Active config SHA-256 is `de8039e0d48411b32b21a20802d2c4535e092f09be5e9a14f4e64be8de83349e`.
+- No saves, Unity assets, Steam launch arguments, or unrelated plugins were changed. The game was not started. Tests, harnesses and smoke sessions were not run.
+- Final git commit and push result are recorded after delivery. No force-push was used.
+
 ## Deep Engine Optimization — 2.4.0-alpha.1 — 2026-12-12
 
 ## Target and baseline

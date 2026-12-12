@@ -1648,6 +1648,12 @@ namespace BetterKingdom.Collectors
                     bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
                     planningStock.TryGetValue(ownerId, out PlanningShopStock stock);
                     stock.IsBakery |= bakery;
+                    int toolProducts, bakeryProducts;
+                    if (!TryCountLiveShopProducts(owner, bakery, prefab, out toolProducts, out bakeryProducts, out string productReason))
+                    {
+                        reason = "PENDING_PRODUCTS_UNKNOWN: instanceId=" + ownerId + "; " + productReason;
+                        return false;
+                    }
                     int count = owner.GetItemCount();
                     if (count < 0)
                     {
@@ -1663,7 +1669,7 @@ namespace BetterKingdom.Collectors
                             reason = "PENDING_PRODUCTS_UNKNOWN: native Bakery item prefab is a DroppableTool; instanceId=" + ownerId;
                             return false;
                         }
-                        stock.BakeryBreads = count;
+                        stock.BakeryBreads = bakeryProducts;
                         stock.AssociatedDroppables = count;
                         planningStock[ownerId] = stock;
                         continue;
@@ -1680,13 +1686,13 @@ namespace BetterKingdom.Collectors
                         ownerTag == "ShopBow" && tag.type != PayableShop.ShopType.Bow)
                     { reason = "NATIVE_SHOP_TAG_MISMATCH: pending tool owner tag=" + ownerTag + "; ShopTag.type=" + tag.type; return false; }
 
-                    stock.UnclaimedTools = count;
+                    stock.UnclaimedTools = toolProducts;
                     stock.AssociatedDroppables = count;
                     planningStock[ownerId] = stock;
-                    totalTools = checked(totalTools + count);
-                    if (tag.type == PayableShop.ShopType.Scythe) scythes = checked(scythes + count);
-                    else if (tag.type == PayableShop.ShopType.Hammer) hammers = checked(hammers + count);
-                    else if (tag.type == PayableShop.ShopType.Bow) bows = checked(bows + count);
+                    totalTools = checked(totalTools + toolProducts);
+                    if (tag.type == PayableShop.ShopType.Scythe) scythes = checked(scythes + toolProducts);
+                    else if (tag.type == PayableShop.ShopType.Hammer) hammers = checked(hammers + toolProducts);
+                    else if (tag.type == PayableShop.ShopType.Bow) bows = checked(bows + toolProducts);
                 }
                 _planningStockFrame = Time.frameCount;
                 return true;
@@ -1751,10 +1757,13 @@ namespace BetterKingdom.Collectors
                 if (bakery == prefabIsTool)
                 { reason = "selected native shop prefab type does not match its Bakery/tool role"; return false; }
 
+                int toolProducts, bakeryProducts;
+                if (!TryCountLiveShopProducts(shop, bakery, prefab, out toolProducts, out bakeryProducts, out reason))
+                    return false;
                 int nativeStock = shop.GetItemCount();
                 if (nativeStock < 0)
                 { reason = "native PayableShop.GetItemCount returned a negative stock count"; return false; }
-                count = nativeStock;
+                count = bakery ? bakeryProducts : toolProducts;
                 associatedDroppables = nativeStock;
                 return true;
             }
@@ -1764,6 +1773,48 @@ namespace BetterKingdom.Collectors
                 associatedDroppables = 0;
                 reason = "PENDING_PRODUCTS_UNKNOWN: component=PayableShop; method=GetItemCount/TryCountShopProductsForShop; phase=product-stock; " +
                     ex.GetType().FullName + ": " + ex.Message + Environment.NewLine + ex.StackTrace;
+                return false;
+            }
+        }
+
+        [HideFromIl2Cpp]
+        private static bool TryCountLiveShopProducts(PayableShop shop, bool bakery, Droppable prefab,
+            out int tools, out int breads, out string reason)
+        {
+            tools = 0;
+            breads = 0;
+            reason = null;
+            if (Plugin.EnableNativeShopProductRegistry == null || Plugin.EnableNativeShopProductRegistry.Value)
+                return NativeShopProductRegistry.TryGetCounts(shop, bakery, prefab, out tools, out breads, out reason);
+
+            try
+            {
+                var items = UnityObjectScanCache.FindObjects<Droppable>(PerformanceSubsystem.AutoBanker);
+                if (items == null) { reason = "Unity returned no Droppable collection for the compatibility scan"; return false; }
+                for (int i = 0; i < items.Length; i++)
+                {
+                    Droppable item = items[i] == null ? null : items[i].TryCast<Droppable>();
+                    if (item == null || item.gameObject == null || !item.gameObject.activeInHierarchy || item.pickedUp || item.parentShopRef != shop) continue;
+                    if (bakery)
+                    {
+                        if (item.TryCast<DroppableTool>() != null || item.GetType() != prefab.GetType())
+                        { reason = "active Bakery product type is ambiguous; instanceId=" + SafeInstanceId(item); return false; }
+                        if (SafeInstanceId(item) == 0)
+                        { reason = "active Bakery product has a zero Unity instance ID"; return false; }
+                        breads++;
+                    }
+                    else if (item.TryCast<DroppableTool>() != null)
+                    {
+                        if (SafeInstanceId(item) == 0)
+                        { reason = "active native tool has a zero Unity instance ID"; return false; }
+                        tools++;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "compatibility product scan failed: " + ex.GetType().FullName + ": " + ex.Message;
                 return false;
             }
         }

@@ -29,6 +29,7 @@ namespace BetterKingdom.Collectors
             StaleComponentIds.Clear();
             _seeded = false;
             _nextReconcile = 0f;
+            NativeShopProductRegistry.Reset();
         }
 
         private struct ShopComponents
@@ -44,7 +45,11 @@ namespace BetterKingdom.Collectors
         {
             shops = Shops;
             reason = null;
-            if (_seeded && Time.unscaledTime < _nextReconcile) return true;
+            if (_seeded && Time.unscaledTime < _nextReconcile)
+            {
+                NativeShopProductRegistry.Maintain(subsystem);
+                return true;
+            }
             try
             {
                 Il2CppReferenceArray<UnityEngine.Object> found = UnityObjectScanCache.FindObjects<PayableShop>(subsystem);
@@ -56,6 +61,7 @@ namespace BetterKingdom.Collectors
                     if (shop != null) Add(shop);
                 }
                 PruneDestroyed();
+                NativeShopProductRegistry.Maintain(subsystem);
                 _seeded = true;
                 _nextReconcile = Time.unscaledTime + ReconcileSeconds;
                 return true;

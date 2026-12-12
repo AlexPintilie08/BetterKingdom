@@ -181,7 +181,11 @@ namespace BetterKingdom.Collectors
                 if (owner == null || !Managers.InstExists) return 0;
                 Managers managers = Managers.Inst;
                 Kingdom kingdom = managers == null ? null : managers.kingdom;
-                if (kingdom == null || kingdom.Archers == null || !kingdom.Archers.Contains(owner)) return 0;
+                if (kingdom == null || kingdom.Archers == null) return 0;
+                bool isPlayerArcher;
+                if (!NativeArcherMembershipRegistry.TryContains(kingdom, owner, out isPlayerArcher))
+                    isPlayerArcher = kingdom.Archers.Contains(owner);
+                if (!isPlayerArcher) return 0;
                 int original = arrow.hitDamage;
                 if (!ArmyIntegrationRules.TryScaleDamage(original, Plugin.ArrowDamageMultiplier.Value, out int scaled)) return 0;
                 arrow.hitDamage = scaled;

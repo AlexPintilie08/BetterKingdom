@@ -129,6 +129,8 @@ namespace BetterKingdom.Collectors
 
             if (_kingdomId != kingdomId || _island != island)
             {
+                NativeShopRegistry.Reset();
+                NativeArcherMembershipRegistry.Reset();
                 WorkerDistribution.Reset();
                 SmartWorkerJobPlanner.Reset();
                 SmartArcherTargeting.Reset();
@@ -159,6 +161,8 @@ namespace BetterKingdom.Collectors
             if (_kingdomId == 0 && _island < 0) return;
             _kingdomId = 0;
             _island = -1;
+            NativeShopRegistry.Reset();
+            NativeArcherMembershipRegistry.Reset();
             WorkerDistribution.Reset();
             SmartWorkerJobPlanner.Reset();
             SmartArcherTargeting.Reset();
