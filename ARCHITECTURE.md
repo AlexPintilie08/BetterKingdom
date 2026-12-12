@@ -1,4 +1,4 @@
-# Better Kingdom 2.3.2-alpha.1 architecture
+# Better Kingdom 2.4.0-alpha.1 architecture
 
 ## Runtime structure
 
@@ -25,7 +25,9 @@ The main project has an explicit `Compile` list. A source file that is not liste
 
 ## Shared scene scans and HUD
 
-`UnityObjectScanCache` shares unsorted `FindObjectsByType` results among modules for the current Unity frame. One planning scan supplies stock for all candidate shops in each evaluation. The selected shop's stock is refreshed after `Pay()` for confirmation.
+`UnityObjectScanCache` shares unsorted `FindObjectsByType` results among modules for the current Unity frame. `NativeShopRegistry` also tracks PayableShop Awake/OnDestroy events and performs an eight-second repair scan. AutoBanker no longer scans the scene for `Droppable` stock: it reads each shop's bounded native `_items` count through `PayableShop.GetItemCount()`. The selected shop is checked again after `Pay()` for confirmation. Prices, capacity, busy state, scene membership and transaction results remain live.
+
+The 2.4.0 static optimization pass also removes the `Knight.Update` cap prefix, caches stable `Baker`, `ShopTag` and wall component references, and uses cached typed Mono delegates for zero-argument GameAccess calls. Wall integrity, authority, geometry and collider safety are still checked when used. Bakery recruitment builds one nearest-first candidate snapshot per assignment pass, then rechecks each Beggar's live eligibility before the native reservation. NPC Banking reuses fixed currency buffers without changing the exact reconciliation and rollback rules. Player wallet cleanup reuses its dead-ID list.
 
 VillageHUD retains the pixel-text renderer, 0.1-second driver and bounded data sampling cadence. Its money block shows coins against the active threshold, gems, native bank balance, AutoBuy and AutoDeposit states, and a concise important AutoBuy blocker. Smart population mode replaces the villagers row with current/target population, available Peasants, remaining deficit and recruitment state; Bakery stock/capacity stays in the detailed view and is appended to the compact population row. Farmer/plot, Builder, independent Archer, Knight escort, tool, combat, wall, cliff and DayClock information remain. A shared one-pixel dark backing texture improves contrast without recreating a texture each frame. `HUD.Scale` changes cached pixel-font size, while `HUD.Opacity` tints the cached text and panel; bounds are clamped for the configured screen. Retina scaling and placement still need manual in-game review.
 
@@ -38,7 +40,7 @@ Wall geometry is cached once per side for one unscaled second and invalidated by
 ## Profiling and cache boundaries
 
 - `UnityObjectScanCache` shares an unsorted `FindObjectsByType` result for each component type only within one Unity frame. It deliberately does not retain scene membership across frames: shop stock, spawned NPCs and destroyed Unity objects must not be hidden behind an expired list. The profiler measures hits/misses; broader snapshots require verified spawn/despawn invalidation first.
-- Existing bounded caches remain for the population registry (0.45 seconds), HUD discovery/statistics, wall collider geometry, worker assignments, bank resolution and native shop planning. Transaction callbacks invalidate or refresh the relevant state. These cache lifetimes were not lengthened during this audit.
+- Existing bounded caches remain for the population registry (0.45 seconds), HUD discovery/statistics, wall collider geometry, worker assignments, bank resolution and native shop planning. Transaction callbacks invalidate or refresh the relevant state. The native shop registry/component cache is bounded by lifecycle events plus an eight-second repair interval. Stock, payment and transaction balances are never cached across a native purchase.
 - The profiler allocates its ring buffers only when started, by config or the visible overlay. Counter methods are guarded by `_active`; when disabled, they return before mutating counters. Its aggregate output separates full frame timing from the portion measured inside Better Kingdom scopes.
 - Smart Archer detail log intervals are 30 seconds; actual sample, movement, collision and native assignment cadences are unchanged. This lowers repeated formatted log allocation without changing targeting or combat.
 
@@ -62,6 +64,6 @@ Steam updated the local game during this work: the installed bundle now reports 
 
 AutoBanker planning and purchases, AutoDeposit, and wallet capacity retain separate configuration gates. AutoBanker itself and automatic purchases default off; the default reserve is 200; Builder target defaults to 100. `SmartRecruitmentEnabled` defaults true, `ReservePeasants` defaults to 0, and `AutoRecruitment` defaults true. Smart Archer target selection defaults off, the performance profiler defaults off, and Worker job dispatch remains independently gated. Collector systems and the separate Knight formation planner remain out of the assembly.
 
-The 2.3.2-alpha.1 macOS Release build is recorded in [MACOS_PORT.md](MACOS_PORT.md). No automated test, harness, smoke-test, or gameplay run was performed for this update. Runtime Harmony activation, Army retreat, escort positioning, HUD placement, and live banking remain for manual validation. The installed Steam copy is 2.5.3/build 27314101; the requested 2.5.2 build is no longer present for an in-place comparison.
+The 2.4.0-alpha.1 macOS Release build and static audit are recorded in [MACOS_PORT.md](MACOS_PORT.md). No automated test, harness, smoke-test, or gameplay run was performed for this update. Runtime Harmony activation, Army retreat, escort positioning, HUD placement, and live banking remain for manual validation. The installed Steam copy is 2.5.3/build 27314101; the requested 2.5.2 build is no longer present for an in-place comparison.
 
-The preserved v1.9.63 baseline output is separate from the alpha build. Its historical runtime log is not evidence that the new macOS build works.
+The 2.4.0-alpha.1 binary is installed with a persistent rollback backup. Its structural performance changes have not been profiled in gameplay; the preserved v1.9.63 baseline output and historical logs do not validate the current runtime.

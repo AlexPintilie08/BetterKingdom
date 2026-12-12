@@ -116,6 +116,28 @@ namespace BetterKingdom.Collectors
     {
         private const float AssignmentPollSeconds = 0.5f;
         private static float _nextWarning;
+        private struct BeggarCandidate
+        {
+            internal Beggar Beggar;
+            internal float Distance;
+            internal int IterationOrder;
+        }
+        private static readonly List<BeggarCandidate> CandidateBeggars = new List<BeggarCandidate>(128);
+        private static readonly Comparison<BeggarCandidate> CandidateOrder = CompareCandidates;
+
+        private static int CompareCandidates(BeggarCandidate first, BeggarCandidate second)
+        {
+            int distance = first.Distance.CompareTo(second.Distance);
+            return distance != 0 ? distance : first.IterationOrder.CompareTo(second.IterationOrder);
+        }
+
+        private static bool IsEligibleCandidate(Beggar candidate, int sceneHandle)
+        {
+            if (candidate == null || !candidate.isActiveAndEnabled || candidate.gameObject == null ||
+                !candidate.gameObject.activeInHierarchy || candidate.gameObject.scene.handle != sceneHandle ||
+                candidate.hasFoundBaker) return false;
+            return !candidate.ShouldPlayerControl();
+        }
 
         [HarmonyPrefix]
         private static bool Prefix(Baker __instance, ref IEnumerator __result)
@@ -165,30 +187,55 @@ namespace BetterKingdom.Collectors
                         if (assignmentBudget <= 0)
                         { RecordBakeryMetrics(reservations, 0); continue; }
 
+                        CandidateBeggars.Clear();
                         try
                         {
+                            float bakeryX = baker.transform.position.x;
+                            int iterationOrder = 0;
+                            foreach (Beggar candidate in kingdom.Beggars)
+                            {
+                                int currentOrder = iterationOrder++;
+                                if (!IsEligibleCandidate(candidate, scene.handle)) continue;
+                                CandidateBeggars.Add(new BeggarCandidate
+                                {
+                                    Beggar = candidate,
+                                    Distance = Math.Abs(candidate.transform.position.x - bakeryX),
+                                    IterationOrder = currentOrder
+                                });
+                            }
+                            CandidateBeggars.Sort(CandidateOrder);
+                            int candidateIndex = 0;
+
                             for (int i = 0; i < assignmentBudget; i++)
                             {
                                 stock = Math.Max(0, shop.GetItemCount());
                                 nativeCapacity = Math.Min(Math.Max(0, baker.maxBeggars), stock);
                                 if (reservations.Count >= nativeCapacity) break;
 
-                                Beggar beggar = kingdom.GetClosestBeggar(baker.transform.position.x, candidate =>
-                                    candidate != null && candidate.isActiveAndEnabled && candidate.gameObject != null &&
-                                    candidate.gameObject.activeInHierarchy && candidate.gameObject.scene.handle == scene.handle &&
-                                    !candidate.hasFoundBaker && !candidate.ShouldPlayerControl());
+                                Beggar beggar = null;
+                                while (candidateIndex < CandidateBeggars.Count)
+                                {
+                                    Beggar candidate = CandidateBeggars[candidateIndex++].Beggar;
+                                    if (!IsEligibleCandidate(candidate, scene.handle)) continue;
+                                    beggar = candidate;
+                                    break;
+                                }
                                 if (beggar == null) break;
 
                                 // ComeToBaker is the native reservation/movement transition. Its
                                 // Harmony population guard consumes this batch's shared budget.
                                 beggar.ComeToBaker(baker);
-                                if (!beggar.hasFoundBaker) break;
+                                if (!beggar.hasFoundBaker) continue;
                                 baker.AddBeggar(beggar);
                                 SmartRecruitmentPopulation.CompleteParallelBakeryAssignment(beggar, baker);
                                 madeAssignments++;
                             }
                         }
-                        finally { SmartRecruitmentPopulation.EndParallelBakeryAssignment(); }
+                        finally
+                        {
+                            SmartRecruitmentPopulation.EndParallelBakeryAssignment();
+                            CandidateBeggars.Clear();
+                        }
 
                         RecordBakeryMetrics(reservations, madeAssignments);
                     }
@@ -201,6 +248,7 @@ namespace BetterKingdom.Collectors
                                 ex.GetType().Name + ": " + ex.Message);
                         }
                         SmartRecruitmentPopulation.EndParallelBakeryAssignment();
+                        CandidateBeggars.Clear();
                     }
                 }
             }

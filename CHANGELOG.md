@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.4.0-alpha.1 — 2026-12-12
+
+### Static performance changes
+
+- Removed the per-frame `Knight.Update` Harmony prefix that rechecked `_maxArchers`. The installed native Knight source reads that field but does not rewrite it after initialization; new Knights keep the `Awake` tuning, while current Knights are reconciled only when the capacity or Army enable setting changes.
+- Added cached typed delegates for zero-argument `GameAccess.Invoke` calls on Mono. Reflection lookup and delegate generation happen once per type/method; the Windows IL2CPP fallback remains reflection based.
+- Cached each active wall's stable `Wall` component by side and Unity object identity. Live wall integrity, authority, geometry revisions and collider bounds still gate every correction.
+- Replaced AutoBanker's scene-wide `Droppable` scans with the incremental native `PayableShop` registry and `PayableShop.GetItemCount()` over bounded native shop slots. The registry repairs itself with an eight-second scan. Final payment, product callback, post-payment stock, currency reconciliation and persistence checks remain live.
+- Removed AutoBanker's global `Baker` and fallback `Peasant` object searches. Bakery and ShopTag components are held in the existing shop registry; the rare no-smart-recruitment population fallback reads native `Kingdom.characters`.
+- Bakery assignment now snapshots eligible Beggars once, sorts nearest-first, and revalidates each candidate before native `ComeToBaker`. The selection work changes from repeated `O(B × R)` searches to `O(B log B + R)` per assignment pass, where B is active Beggars and R is assignments in that pass.
+- Reused non-coin currency snapshot buffers in NPC Banking and the destroyed-wallet ID list in player capacity cleanup. Currency conservation and rollback comparisons are unchanged.
+- Reduced verbose native shop discovery from every five seconds to every thirty seconds; the summary uses the incremental registry.
+
+### Preserved and deferred
+
+- Preserved native shop limits and payment flow, population reservations, transaction serialization and rollback, NPC Banking, all Army defense checks, wallet/gem handling, Q/E/T shortcuts, Fast Time limits, coin scale `0.14`, and all configured population/economy values.
+- No native AI, pathfinding, Physics2D settings, projectile cadence, CurrencyBag physics, audio, animation, rendering quality, HUD cadence or save schema was modified.
+- Runtime CPU/GC/frame-time profiling was not possible on this Mac because Xcode `xctrace` is unavailable and no trace capture exists. Performance gains here are structural/static; no FPS, P95/P99 or power improvement is claimed.
+- Deep ledger-clone and JSON write changes were deferred: the existing deep copies protect pending reservations and rollback, and the reusable Newtonsoft serializer already keeps its contract cache. Removing copies without profiling could weaken the transaction boundary.
+
+### Validation limits
+
+- Release macOS compilation against the installed game's Mono assemblies succeeded. No game launch, automated tests, harness, smoke test or gameplay session was run. Harmony activation and the in-game performance impact remain for manual validation.
+
 ## 2.3.2-alpha.1 — 2026-12-11
 
 ### Critical army defense fix

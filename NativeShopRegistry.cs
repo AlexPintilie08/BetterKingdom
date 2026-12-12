@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -15,8 +16,29 @@ namespace BetterKingdom.Collectors
         private const float ReconcileSeconds = 8f;
         private static readonly List<PayableShop> Shops = new List<PayableShop>(16);
         private static readonly HashSet<int> ShopIds = new HashSet<int>();
+        private static readonly Dictionary<int, ShopComponents> ComponentsByShop = new Dictionary<int, ShopComponents>(16);
+        private static readonly List<int> StaleComponentIds = new List<int>(8);
         private static bool _seeded;
         private static float _nextReconcile;
+
+        internal static void Reset()
+        {
+            Shops.Clear();
+            ShopIds.Clear();
+            ComponentsByShop.Clear();
+            StaleComponentIds.Clear();
+            _seeded = false;
+            _nextReconcile = 0f;
+        }
+
+        private struct ShopComponents
+        {
+            internal PayableShop Shop;
+            internal IntPtr ShopPointer;
+            internal Baker Baker;
+            internal ShopTag ShopTag;
+            internal float RefreshAt;
+        }
 
         internal static bool TryGetShops(PerformanceSubsystem subsystem, out List<PayableShop> shops, out string reason)
         {
@@ -56,6 +78,41 @@ namespace BetterKingdom.Collectors
             catch { }
         }
 
+        internal static bool TryGetStableComponents(PayableShop shop, out Baker baker, out ShopTag shopTag)
+        {
+            baker = null;
+            shopTag = null;
+            if (shop == null) return false;
+            try
+            {
+                int id = shop.GetInstanceID();
+                IntPtr pointer = NativeObjectIdentity.Get(shop);
+                if (id == 0 || pointer == IntPtr.Zero) return false;
+                if (ComponentsByShop.TryGetValue(id, out ShopComponents cached) &&
+                    cached.ShopPointer == pointer && cached.Shop != null &&
+                    Time.unscaledTime < cached.RefreshAt)
+                {
+                    baker = cached.Baker;
+                    shopTag = cached.ShopTag;
+                    return true;
+                }
+
+                cached = new ShopComponents
+                {
+                    Shop = shop,
+                    ShopPointer = pointer,
+                    Baker = shop.GetComponent<Baker>(),
+                    ShopTag = shop.GetComponent<ShopTag>(),
+                    RefreshAt = Time.unscaledTime + ReconcileSeconds
+                };
+                ComponentsByShop[id] = cached;
+                baker = cached.Baker;
+                shopTag = cached.ShopTag;
+                return true;
+            }
+            catch { return false; }
+        }
+
         internal static void Remove(PayableShop shop)
         {
             if (shop == null) return;
@@ -63,6 +120,7 @@ namespace BetterKingdom.Collectors
             {
                 int id = shop.GetInstanceID();
                 ShopIds.Remove(id);
+                ComponentsByShop.Remove(id);
                 for (int i = Shops.Count - 1; i >= 0; i--)
                 {
                     PayableShop candidate = Shops[i];
@@ -86,6 +144,11 @@ namespace BetterKingdom.Collectors
                 PayableShop shop = Shops[i];
                 if (shop != null) ShopIds.Add(shop.GetInstanceID());
             }
+            StaleComponentIds.Clear();
+            foreach (KeyValuePair<int, ShopComponents> pair in ComponentsByShop)
+                if (!ShopIds.Contains(pair.Key) || pair.Value.Shop == null) StaleComponentIds.Add(pair.Key);
+            for (int i = 0; i < StaleComponentIds.Count; i++) ComponentsByShop.Remove(StaleComponentIds[i]);
+            StaleComponentIds.Clear();
         }
     }
 

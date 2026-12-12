@@ -84,20 +84,41 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { WarnOnce("knight-init", "Knight tuning skipped safely: " + ex.GetType().Name); }
         }
 
-        internal static void ReassertKnightCap(Knight knight)
+        internal static void RefreshExistingKnightCaps(object sender, EventArgs args)
         {
-            using (RuntimePerformanceDiagnostics.Measure(PerformanceSubsystem.ArmyHooks))
-            {
-            if (!Enabled || knight == null) return;
+            if (!Enabled || !Managers.InstExists) return;
             try
             {
-                int id = knight.GetInstanceID();
+                Managers managers = Managers.Inst;
+                Kingdom kingdom = managers == null ? null : managers.kingdom;
+                var knights = kingdom == null ? null : kingdom.Knights;
+                if (knights == null) return;
                 int target = Math.Max(1, Math.Min(20, Plugin.ArchersPerKnight.Value));
-                if (id != 0 && TunedKnights.Contains(id) && GameAccess.Read<int>(knight, "_maxArchers") != target)
-                    GameAccess.Write<int>(knight, "_maxArchers", target);
+#if BETTERKINGDOM_MACOS
+                foreach (Knight knight in knights) RefreshKnight(knight, target);
+#else
+                var snapshot = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Knight>(knights.Count);
+                knights.CopyTo(snapshot, 0);
+                for (int i = 0; i < snapshot.Length; i++) RefreshKnight(snapshot[i], target);
+#endif
             }
-            catch (Exception ex) { WarnOnce("knight-cap", "Knight archer-cap reconciliation skipped: " + ex.GetType().Name); }
-            }
+            catch (Exception ex) { WarnOnce("knight-cap", "Knight archer-cap setting refresh skipped: " + ex.GetType().Name); }
+        }
+
+        private static void ApplyKnightCapIfChanged(Knight knight, int target)
+        {
+            if (knight == null) return;
+            int id = knight.GetInstanceID();
+            if (id != 0 && TunedKnights.Contains(id) && GameAccess.Read<int>(knight, "_maxArchers") != target)
+                GameAccess.Write<int>(knight, "_maxArchers", target);
+        }
+
+        private static void RefreshKnight(Knight knight, int target)
+        {
+            if (knight == null) return;
+            int id = knight.GetInstanceID();
+            if (id != 0 && !TunedKnights.Contains(id)) TuneKnight(knight);
+            else ApplyKnightCapIfChanged(knight, target);
         }
 
         internal static void TuneArcher(Archer archer)
@@ -230,10 +251,6 @@ namespace BetterKingdom.Collectors
             ArmyTuning.ForgetKnight(__instance);
         }
     }
-
-    [HarmonyPatch(typeof(Knight), "Update")]
-    internal static class ArmyKnightCapReassertPatch
-    { [HarmonyPrefix] private static void Prefix(Knight __instance) { ArmyTuning.ReassertKnightCap(__instance); } }
 
     [HarmonyPatch(typeof(Archer), "Awake")]
     internal static class ArmyArcherAwakePatch

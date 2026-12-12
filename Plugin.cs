@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.3.2")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.4.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -91,8 +91,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.3.2-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.3.2-alpha.1 (metadata 2.3.2).", true);
+                SmokeLog.StartSession("2.4.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.4.0-alpha.1 (metadata 2.4.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -187,6 +187,10 @@ namespace BetterKingdom.Collectors
             ArchersPerKnight = Config.Bind("Army", "ArchersPerKnight",
                 LegacyModSettings.ReadInteger(Paths.ConfigPath, "ktc.custom.armyoverhaul.il2cpp.cfg", "Knights", "MaxArchers", 10),
                 "Maximum native Archers assigned to a Knight (bounded to 1..20).");
+            ArchersPerKnight.SettingChanged -= ArmyTuning.RefreshExistingKnightCaps;
+            ArchersPerKnight.SettingChanged += ArmyTuning.RefreshExistingKnightCaps;
+            EnableArmyAdjustments.SettingChanged -= ArmyTuning.RefreshExistingKnightCaps;
+            EnableArmyAdjustments.SettingChanged += ArmyTuning.RefreshExistingKnightCaps;
             KnightDamageMultiplier = Config.Bind("Army", "KnightDamageMultiplier",
                 LegacyModSettings.ReadSingle(Paths.ConfigPath, "ktc.custom.armyoverhaul.il2cpp.cfg", "Knights", "DamageMultiplier", 2f),
                 "Multiply base Knight attack and portal damage once when the Knight initializes.");
@@ -404,6 +408,8 @@ namespace BetterKingdom.Collectors
             catch (Exception ex) { Log.LogWarning("Fast Time cleanup failed: " + ex.GetType().Name); }
             try { UnityObjectScanCache.Invalidate(); }
             catch (Exception ex) { Log.LogWarning("Unity object scan cache cleanup failed: " + ex.GetType().Name); }
+            try { NativeShopRegistry.Reset(); }
+            catch (Exception ex) { Log.LogWarning("Native shop registry cleanup failed: " + ex.GetType().Name); }
             try { if (Harmony != null) Harmony.UnpatchSelf(); }
             catch (Exception ex) { Log.LogWarning("Harmony cleanup failed: " + ex.GetType().Name); }
             DayClockRenderer.Reset();
@@ -411,6 +417,8 @@ namespace BetterKingdom.Collectors
             SmartWorkerJobPlanner.Reset();
             SmartArcherTargeting.Reset();
             IndependentArcherWallCorrection.Reset();
+            if (ArchersPerKnight != null) ArchersPerKnight.SettingChanged -= ArmyTuning.RefreshExistingKnightCaps;
+            if (EnableArmyAdjustments != null) EnableArmyAdjustments.SettingChanged -= ArmyTuning.RefreshExistingKnightCaps;
             ArmyTuning.Reset();
             StatueEnhancements.Reset();
             try { VillageHUDRenderer.Cleanup(); }

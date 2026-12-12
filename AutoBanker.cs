@@ -15,8 +15,6 @@ namespace BetterKingdom.Collectors
         private float _nextCheck;
         private float _nextSmokeFlushCheck;
         private float _nextLog;
-        private System.Collections.Generic.HashSet<int> _nativeToolInstanceIds;
-        private System.Collections.Generic.HashSet<int> _shopDroppableInstanceIds;
         private System.Collections.Generic.Dictionary<int, PlanningShopStock> _planningStock;
         private int _planningStockFrame = -1;
         private int _kingdomId;
@@ -423,7 +421,7 @@ namespace BetterKingdom.Collectors
                 "bows already bought and unclaimed are included before using the shared unreserved Peasant pool. Snapshot=" + archerCount + ".");
             if (now >= _nextShopDiscoveryLog)
             {
-                _nextShopDiscoveryLog = now + 5f;
+                _nextShopDiscoveryLog = now + 30f;
                 LogNativeShopDiscovery();
             }
 
@@ -492,8 +490,11 @@ namespace BetterKingdom.Collectors
             bool populationKnown = SmartRecruitmentPopulation.TryReadCached(kingdom, out population, out populationReason);
             int eligiblePeasants = populationKnown ? population.AvailablePeasants : 0;
             bool peasantsKnown = populationKnown;
+            string fallbackPopulationReason = null;
             if (!peasantsKnown && !smartRecruitmentEnabled)
-                peasantsKnown = TryCountAvailablePeasants(out eligiblePeasants);
+                peasantsKnown = TryCountAvailablePeasants(kingdom, out eligiblePeasants, out fallbackPopulationReason);
+            if (!peasantsKnown && !string.IsNullOrEmpty(fallbackPopulationReason))
+                populationReason = "shared snapshot unavailable; native Kingdom.characters fallback failed: " + fallbackPopulationReason;
             if (!peasantsKnown)
             {
                 eligiblePeasants = 0;
@@ -931,14 +932,20 @@ namespace BetterKingdom.Collectors
                     method = "CompareTag";
                     if (!bakeryShop && !owner.CompareTag(nativeTag)) continue;
 
+                    if (!NativeShopRegistry.TryGetStableComponents(shop, out Baker baker, out ShopTag tag))
+                    {
+                        reason = "SHOP_COMPONENT_CACHE_UNAVAILABLE: component=PayableShop; method=NativeShopRegistry.TryGetStableComponents; phase=shop-selection; instanceId=" + instanceId;
+                        if (bakeryShop) { bakeryIssue = reason; continue; }
+                        return false;
+                    }
+
                     if (!bakeryShop)
                     {
                         component = "ShopTag";
-                        method = "GetComponent<ShopTag>";
-                        ShopTag tag = owner.GetComponent<ShopTag>();
+                        method = "NativeShopRegistry.TryGetStableComponents";
                         if (tag == null)
                         {
-                            reason = "SHOP_COMPONENT_MISSING: component=ShopTag; method=GetComponent<ShopTag>; phase=shop-selection; instanceId=" + instanceId;
+                            reason = "SHOP_COMPONENT_MISSING: component=ShopTag; method=NativeShopRegistry.TryGetStableComponents; phase=shop-selection; instanceId=" + instanceId;
                             return false;
                         }
                         if (tag.type != type)
@@ -950,7 +957,6 @@ namespace BetterKingdom.Collectors
                     }
                     else
                     {
-                        Baker baker = owner.GetComponent<Baker>();
                         if (baker == null) continue;
                         if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop boundShop, out string bindingReason) ||
                             SafeInstanceId(boundShop) != instanceId)
@@ -962,9 +968,9 @@ namespace BetterKingdom.Collectors
                     }
 
                     component = bakeryShop ? "Baker/PayableShop.itemPrefab" : "PayableShop.itemPrefab";
-                    method = bakeryShop ? "GetComponent<Baker>/native bread prefab" : "TryCast<DroppableTool>";
+                    method = bakeryShop ? "cached Baker/native bread prefab" : "TryCast<DroppableTool>";
                     bool validProduct = bakeryShop
-                        ? owner.GetComponent<Baker>() != null && shop.itemPrefab != null && shop.maxItems > 0
+                        ? baker != null && shop.itemPrefab != null && shop.maxItems > 0
                         : (shop.itemPrefab != null && shop.itemPrefab.TryCast<DroppableTool>() != null && shop.maxItems > 0);
                     if (!validProduct)
                     {
@@ -1434,7 +1440,6 @@ namespace BetterKingdom.Collectors
                 {
                     // Pay can create an item even when a later native callback throws.
                     _planningStockFrame = -1;
-                    UnityObjectScanCache.Invalidate<Droppable>();
                 }
 
                 paymentComponent = "Wallet";
@@ -1621,60 +1626,53 @@ namespace BetterKingdom.Collectors
             var planningStock = _planningStock ??
                 (_planningStock = new System.Collections.Generic.Dictionary<int, PlanningShopStock>());
             planningStock.Clear();
-            System.Collections.Generic.HashSet<int> seenInstanceIds = _nativeToolInstanceIds ??
-                (_nativeToolInstanceIds = new System.Collections.Generic.HashSet<int>());
-            seenInstanceIds.Clear();
             try
             {
-                var items = UnityObjectScanCache.FindObjects<Droppable>(PerformanceSubsystem.AutoBanker);
-                if (items == null)
-                { reason = "Unity returned no Droppable collection while reconciling native tool inventory"; return false; }
-                for (int i = 0; i < items.Length; i++)
-                {
-                    Droppable item = items[i] == null ? null : items[i].TryCast<Droppable>();
-                    if (item == null || item.gameObject == null || !item.gameObject.activeInHierarchy || item.pickedUp) continue;
-                    PayableShop owner = item.parentShopRef;
-                    if (owner == null) continue;
-                    GameObject ownerObject = owner.gameObject;
-                    if (ownerObject == null) continue;
+                if (!NativeShopRegistry.TryGetShops(PerformanceSubsystem.AutoBanker,
+                    out System.Collections.Generic.List<PayableShop> shops, out string registryReason))
+                { reason = "native PayableShop registry unavailable while reconciling stock: " + registryReason; return false; }
 
-                    string ownerTag = ownerObject.tag;
-                    bool bakery = owner.GetComponent<Baker>() != null;
+                for (int i = 0; i < shops.Count; i++)
+                {
+                    PayableShop owner = shops[i];
+                    if (owner == null || owner.gameObject == null || !owner.gameObject.activeInHierarchy) continue;
+                    string ownerTag = owner.gameObject.tag;
+                    bool bakery = NativeShopRegistry.TryGetStableComponents(owner, out Baker baker, out ShopTag tag) && baker != null;
                     if (ownerTag != "ShopScythe" && ownerTag != "ShopHammer" && ownerTag != "ShopBow" && !bakery) continue;
                     int ownerId = owner.GetInstanceID();
+                    if (ownerId == 0)
+                    { reason = "PENDING_TOOLS_UNKNOWN: a native target shop has zero Unity instance ID"; return false; }
+                    Droppable prefab = owner.itemPrefab;
+                    if (prefab == null)
+                    { reason = "PENDING_TOOLS_UNKNOWN: native target shop has no item prefab; instanceId=" + ownerId; return false; }
+                    bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
                     planningStock.TryGetValue(ownerId, out PlanningShopStock stock);
                     stock.IsBakery |= bakery;
-                    int itemId = item.GetInstanceID();
-                    bool isTool = item.TryCast<DroppableTool>() != null;
-                    if (itemId == 0)
+                    int count = owner.GetItemCount();
+                    if (count < 0)
                     {
-                        if (isTool)
-                        { reason = "PENDING_TOOLS_UNKNOWN: active native shop-linked DroppableTool has zero Unity instance ID; inventory identity is ambiguous"; return false; }
-                        stock.AmbiguousItemIdentity = true;
-                        planningStock[ownerId] = stock;
-                        continue;
+                        reason = "PENDING_TOOLS_UNKNOWN: native PayableShop.GetItemCount returned a negative stock count; instanceId=" + ownerId;
+                        return false;
                     }
-                    if (!seenInstanceIds.Add(itemId)) continue;
-                    stock.AssociatedDroppables++;
                     if (bakery)
                     {
-                        Droppable breadPrefab = owner.itemPrefab;
-                        if (breadPrefab == null || item.GetType() != breadPrefab.GetType() || isTool)
+                        if (prefabIsTool)
                         {
                             stock.AmbiguousItemIdentity = true;
                             planningStock[ownerId] = stock;
-                            continue;
+                            reason = "PENDING_PRODUCTS_UNKNOWN: native Bakery item prefab is a DroppableTool; instanceId=" + ownerId;
+                            return false;
                         }
-                        stock.BakeryBreads++;
+                        stock.BakeryBreads = count;
+                        stock.AssociatedDroppables = count;
                         planningStock[ownerId] = stock;
                         continue;
                     }
-                    if (!isTool)
+                    if (!prefabIsTool)
                     {
-                        planningStock[ownerId] = stock;
-                        continue;
+                        reason = "PENDING_TOOLS_UNKNOWN: tagged native tool shop has a non-tool prefab; tag=" + ownerTag + "; instanceId=" + ownerId;
+                        return false;
                     }
-                    ShopTag tag = owner.GetComponent<ShopTag>();
                     if (tag == null)
                     { reason = "NATIVE_SHOP_TAG_MISSING: a pending native tool owner has GameObject tag=" + ownerTag; return false; }
                     if (ownerTag == "ShopScythe" && tag.type != PayableShop.ShopType.Scythe ||
@@ -1682,12 +1680,13 @@ namespace BetterKingdom.Collectors
                         ownerTag == "ShopBow" && tag.type != PayableShop.ShopType.Bow)
                     { reason = "NATIVE_SHOP_TAG_MISMATCH: pending tool owner tag=" + ownerTag + "; ShopTag.type=" + tag.type; return false; }
 
-                    stock.UnclaimedTools++;
+                    stock.UnclaimedTools = count;
+                    stock.AssociatedDroppables = count;
                     planningStock[ownerId] = stock;
-                    totalTools++;
-                    if (tag.type == PayableShop.ShopType.Scythe) scythes++;
-                    else if (tag.type == PayableShop.ShopType.Hammer) hammers++;
-                    else if (tag.type == PayableShop.ShopType.Bow) bows++;
+                    totalTools = checked(totalTools + count);
+                    if (tag.type == PayableShop.ShopType.Scythe) scythes = checked(scythes + count);
+                    else if (tag.type == PayableShop.ShopType.Hammer) hammers = checked(hammers + count);
+                    else if (tag.type == PayableShop.ShopType.Bow) bows = checked(bows + count);
                 }
                 _planningStockFrame = Time.frameCount;
                 return true;
@@ -1695,11 +1694,10 @@ namespace BetterKingdom.Collectors
             catch (Exception ex)
             {
                 scythes = hammers = bows = totalTools = 0;
-                reason = "PENDING_TOOLS_UNKNOWN: component=DroppableTool; method=FindObjectsByType/TryCountUnclaimedNativeTools; phase=tool-stock; " +
+                reason = "PENDING_TOOLS_UNKNOWN: component=PayableShop; method=GetItemCount/TryCountUnclaimedNativeTools; phase=tool-stock; " +
                     ex.GetType().FullName + ": " + ex.Message + Environment.NewLine + ex.StackTrace;
                 return false;
             }
-            finally { seenInstanceIds.Clear(); }
         }
 
         [HideFromIl2Cpp]
@@ -1742,45 +1740,32 @@ namespace BetterKingdom.Collectors
             reason = null;
             if (shop == null)
             { reason = "selected PayableShop is unavailable"; return false; }
-
-            System.Collections.Generic.HashSet<int> seenInstanceIds = _shopDroppableInstanceIds ??
-                (_shopDroppableInstanceIds = new System.Collections.Generic.HashSet<int>());
-            seenInstanceIds.Clear();
             try
             {
-                var items = UnityObjectScanCache.FindObjects<Droppable>(PerformanceSubsystem.AutoBanker);
-                if (items == null)
-                { reason = "Unity returned no Droppable object collection"; return false; }
-                for (int i = 0; i < items.Length; i++)
-                {
-                    Droppable item = items[i] == null ? null : items[i].TryCast<Droppable>();
-                    if (item == null || item.gameObject == null || !item.gameObject.activeInHierarchy || item.pickedUp)
-                        continue;
-                    if (item.parentShopRef != shop) continue;
-                    int itemId = item.GetInstanceID();
-                    if (itemId == 0)
-                    { reason = "PENDING_TOOLS_UNKNOWN: selected native shop has an active Droppable with zero Unity instance ID"; return false; }
-                    if (!seenInstanceIds.Add(itemId)) continue;
-                    associatedDroppables++;
-                    Droppable prefab = shop.itemPrefab;
-                    if (prefab == null)
-                    { reason = "selected native shop has no product prefab"; return false; }
-                    bool bakery = shop.GetComponent<Baker>() != null;
-                    bool itemIsTool = item.TryCast<DroppableTool>() != null;
-                    bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
-                    if (item.GetType() == prefab.GetType() && itemIsTool == prefabIsTool && (!bakery || !itemIsTool)) count++;
-                }
+                Droppable prefab = shop.itemPrefab;
+                if (prefab == null) { reason = "selected native shop has no product prefab"; return false; }
+                if (!NativeShopRegistry.TryGetStableComponents(shop, out Baker baker, out _))
+                { reason = "selected native shop components could not be resolved from the stable shop cache"; return false; }
+                bool bakery = baker != null;
+                bool prefabIsTool = prefab.TryCast<DroppableTool>() != null;
+                if (bakery == prefabIsTool)
+                { reason = "selected native shop prefab type does not match its Bakery/tool role"; return false; }
+
+                int nativeStock = shop.GetItemCount();
+                if (nativeStock < 0)
+                { reason = "native PayableShop.GetItemCount returned a negative stock count"; return false; }
+                count = nativeStock;
+                associatedDroppables = nativeStock;
                 return true;
             }
             catch (Exception ex)
             {
                 count = 0;
                 associatedDroppables = 0;
-                reason = "PENDING_PRODUCTS_UNKNOWN: component=Droppable; method=FindObjectsByType/TryCountShopProductsForShop; phase=product-stock; " +
+                reason = "PENDING_PRODUCTS_UNKNOWN: component=PayableShop; method=GetItemCount/TryCountShopProductsForShop; phase=product-stock; " +
                     ex.GetType().FullName + ": " + ex.Message + Environment.NewLine + ex.StackTrace;
                 return false;
             }
-            finally { seenInstanceIds.Clear(); }
         }
 
         [HideFromIl2Cpp]
@@ -2015,90 +2000,90 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                var objects = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.AutoBanker);
-                if (objects == null)
+                if (!NativeShopRegistry.TryGetShops(PerformanceSubsystem.AutoBanker,
+                    out System.Collections.Generic.List<PayableShop> shops, out string registryReason))
                 {
-                    Smoke("SMOKE-015", "UNKNOWN", "Unity returned no PayableShop collection; ShopScythe/ShopHammer/ShopBow are UNKNOWN.");
-                    SetSummary("ShopFound", "UNKNOWN (PayableShop scan unavailable)");
+                    string unavailable = "UNKNOWN (native shop registry unavailable: " + registryReason + ")";
+                    SetSummary("ShopFound", unavailable);
+                    Smoke("SMOKE-015", "UNKNOWN", unavailable);
                     return;
                 }
 
-                int scythes = 0, hammers = 0, bows = 0;
-                var details = new System.Collections.Generic.List<string>();
-                for (int i = 0; i < objects.Length; i++)
+                Scene activeScene = SceneManager.GetActiveScene();
+                if (!activeScene.IsValid() || !activeScene.isLoaded)
                 {
-                    PayableShop shop = objects[i] == null ? null : objects[i].TryCast<PayableShop>();
-                    if (shop == null || shop.gameObject == null) continue;
+                    SetSummary("ShopFound", "UNKNOWN (active scene unavailable)");
+                    Smoke("SMOKE-015", "UNKNOWN", "Active scene was unavailable during native shop discovery.");
+                    return;
+                }
+
+                int scythes = 0, hammers = 0, bows = 0, bakeries = 0;
+                var details = new System.Collections.Generic.List<string>(shops.Count);
+                for (int i = 0; i < shops.Count; i++)
+                {
+                    PayableShop shop = shops[i];
+                    if (shop == null || shop.gameObject == null || !shop.isActiveAndEnabled || !shop.gameObject.activeInHierarchy)
+                        continue;
+                    Scene shopScene = shop.gameObject.scene;
+                    if (!shopScene.IsValid() || !shopScene.isLoaded || shopScene.handle != activeScene.handle) continue;
+                    if (!NativeShopRegistry.TryGetStableComponents(shop, out Baker baker, out ShopTag tag))
+                    {
+                        details.Add("PayableShop id=" + SafeInstanceId(shop) + " components=UNKNOWN");
+                        continue;
+                    }
+
                     string matchedTag = null;
                     try
                     {
-                        if (shop.gameObject.CompareTag("ShopScythe")) { matchedTag = "ShopScythe"; scythes++; }
-                        else if (shop.gameObject.CompareTag("ShopHammer")) { matchedTag = "ShopHammer"; hammers++; }
-                        else if (shop.gameObject.CompareTag("ShopBow")) { matchedTag = "ShopBow"; bows++; }
+                        if (shop.CompareTag("ShopScythe")) { matchedTag = "ShopScythe"; scythes++; }
+                        else if (shop.CompareTag("ShopHammer")) { matchedTag = "ShopHammer"; hammers++; }
+                        else if (shop.CompareTag("ShopBow")) { matchedTag = "ShopBow"; bows++; }
                     }
                     catch { }
-                    if (matchedTag == null) continue;
 
-                    string type = "UNKNOWN";
-                    string busy = "UNKNOWN";
-                    string prefab = "UNKNOWN";
-                    string price = "UNKNOWN";
-                    try
+                    if (baker != null)
                     {
-                        ShopTag tag = shop.GetComponent<ShopTag>();
-                        if (tag != null) type = tag.type.ToString();
-                        busy = HasHumanTransaction(shop).ToString();
-                        DroppableTool tool = shop.itemPrefab == null ? null : shop.itemPrefab.TryCast<DroppableTool>();
-                        prefab = tool == null ? "INVALID" : tool.GetType().FullName;
-                        price = shop.Price + " " + shop.Currency;
-                    }
-                    catch (Exception ex) { details.Add(matchedTag + " id=" + SafeInstanceId(shop) + " details=ERROR(" + ex.GetType().Name + ")"); continue; }
-
-                    details.Add(matchedTag + " id=" + SafeInstanceId(shop) + " active=" + shop.isActiveAndEnabled +
-                        "/" + shop.gameObject.activeInHierarchy + " busy=" + busy + " ShopTag.type=" + type +
-                        " price=" + price + " prefab=" + prefab + " maxItems=" + shop.maxItems +
-                        " CanPay=UNKNOWN(until transaction)");
-                }
-
-                int bakeries = 0;
-                var bakers = UnityObjectScanCache.FindObjects<Baker>(PerformanceSubsystem.AutoBanker);
-                if (bakers == null) details.Add("BakeryScan=UNKNOWN");
-                else
-                {
-                    Scene activeScene = SceneManager.GetActiveScene();
-                    for (int i = 0; i < bakers.Length; i++)
-                    {
-                        Baker baker = bakers[i] == null ? null : bakers[i].TryCast<Baker>();
-                        if (baker == null || baker.gameObject == null || !baker.isActiveAndEnabled || !baker.gameObject.activeInHierarchy) continue;
-                        Scene bakerScene = baker.gameObject.scene;
-                        if (!activeScene.IsValid() || !activeScene.isLoaded || !bakerScene.IsValid() ||
-                            !bakerScene.isLoaded || bakerScene.handle != activeScene.handle) continue;
-                        if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop bakeryShop, out string bindingReason))
+                        if (!BakeryPricePolicy.TryResolveBoundShop(baker, out PayableShop boundShop, out string bindingReason) ||
+                            SafeInstanceId(boundShop) != SafeInstanceId(shop))
                         {
                             details.Add("BakeryBinding=INVALID (Baker id=" + SafeInstanceId(baker) + "; " + bindingReason + ")");
                             continue;
                         }
                         int breadStock, associatedBread;
-                        string stock = TryGetPlanningShopStock(bakeryShop, out breadStock, out associatedBread, out string stockReason)
-                            ? breadStock + "/" + bakeryShop.maxItems + "; slots=" + AutoBankerRules.GetAvailableShopSlots(bakeryShop.maxItems, associatedBread)
+                        string stock = TryGetPlanningShopStock(shop, out breadStock, out associatedBread, out string stockReason)
+                            ? breadStock + "/" + shop.maxItems + "; slots=" + AutoBankerRules.GetAvailableShopSlots(shop.maxItems, associatedBread)
                             : "UNKNOWN(" + stockReason + ")";
-                        bool busy = HasHumanTransaction(bakeryShop);
                         bakeries++;
-                        details.Add("Bakery.Baker._shop id=" + SafeInstanceId(bakeryShop) + " active=" + bakeryShop.isActiveAndEnabled +
-                            "/" + bakeryShop.gameObject.activeInHierarchy + " busy=" + busy + " stock=" + stock +
-                            " price=" + bakeryShop.Price + " " + bakeryShop.Currency + " maxBeggars=" + baker.maxBeggars);
+                        details.Add("Bakery.Baker._shop id=" + SafeInstanceId(shop) + " active=" + shop.isActiveAndEnabled +
+                            "/" + shop.gameObject.activeInHierarchy + " busy=" + HasHumanTransaction(shop) + " stock=" + stock +
+                            " price=" + shop.Price + " " + shop.Currency + " maxBeggars=" + baker.maxBeggars);
+                        continue;
                     }
+
+                    if (matchedTag == null) continue;
+                    string type = tag == null ? "MISSING" : tag.type.ToString();
+                    string prefab = "UNKNOWN";
+                    try
+                    {
+                        DroppableTool tool = shop.itemPrefab == null ? null : shop.itemPrefab.TryCast<DroppableTool>();
+                        prefab = tool == null ? "INVALID" : tool.GetType().FullName;
+                    }
+                    catch (Exception ex) { prefab = "ERROR(" + ex.GetType().Name + ")"; }
+                    details.Add(matchedTag + " id=" + SafeInstanceId(shop) + " active=" + shop.isActiveAndEnabled +
+                        "/" + shop.gameObject.activeInHierarchy + " busy=" + HasHumanTransaction(shop) + " ShopTag.type=" + type +
+                        " price=" + shop.Price + " " + shop.Currency + " prefab=" + prefab + " maxItems=" + shop.maxItems +
+                        " CanPay=UNKNOWN(until transaction)");
                 }
 
                 string found = "ShopScythe=" + scythes + "; ShopHammer=" + hammers + "; ShopBow=" + bows + "; Bakeries=" + bakeries +
-                    (details.Count == 0 ? "; no matching active PayableShop instances found" : "; " + string.Join(" | ", details.ToArray()));
+                    (details.Count == 0 ? "; no matching active native PayableShop instances found" : "; " + string.Join(" | ", details.ToArray()));
                 SetSummary("ShopFound", found);
-                Smoke("SMOKE-015", "PASS", "Unity PayableShop discovery completed; " + found + ".");
+                Smoke("SMOKE-015", "PASS", "Incremental native PayableShop registry completed; " + found + ".");
             }
             catch (Exception ex)
             {
-                SetSummary("ShopFound", "UNKNOWN (scan exception)");
-                Smoke("SMOKE-015", "UNKNOWN", "PayableShop discovery threw " + ex.GetType().Name + ": " + ex.Message, null, true);
+                SetSummary("ShopFound", "UNKNOWN (registry diagnostic exception)");
+                Smoke("SMOKE-015", "UNKNOWN", "Native shop discovery threw " + ex.GetType().Name + ": " + ex.Message, null, true);
             }
         }
 
@@ -2164,25 +2149,9 @@ namespace BetterKingdom.Collectors
                 shop.selectedByP1 || shop.selectedByP2;
         }
 
-        private static bool TryCountAvailablePeasants(out int count)
+        private static bool TryCountAvailablePeasants(Kingdom kingdom, out int count, out string reason)
         {
-            count = 0;
-            try
-            {
-                var objects = UnityObjectScanCache.FindObjects<Peasant>(PerformanceSubsystem.AutoBanker);
-                if (objects == null) return false;
-                for (int i = 0; i < objects.Length; i++)
-                {
-                    Peasant peasant = objects[i] == null ? null : objects[i].TryCast<Peasant>();
-                    if (peasant == null || peasant.gameObject == null || !peasant.isActiveAndEnabled || !peasant.gameObject.activeInHierarchy) continue;
-                    GameObject go = peasant.gameObject;
-                    if (go.GetComponent<Farmer>() != null || go.GetComponent<Worker>() != null ||
-                        go.GetComponent<Archer>() != null || go.GetComponent<Knight>() != null) continue;
-                    count++;
-                }
-                return true;
-            }
-            catch (Exception ex) { SmokeError("component=Peasant; method=FindObjectsByType/TryCountAvailablePeasants; phase=population-count; count remains UNKNOWN", ex, null); count = 0; return false; }
+            return SmartRecruitmentPopulation.TryCountAvailablePeasantsFromNativeRegistry(kingdom, out count, out reason);
         }
 
         internal static bool TryCountUsableFarmPlots(Kingdom kingdom, out int plots)

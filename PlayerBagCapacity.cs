@@ -43,6 +43,7 @@ namespace BetterKingdom.Collectors
 
         private static readonly Dictionary<int, CapacityRecord> Records = new Dictionary<int, CapacityRecord>();
         private static readonly HashSet<int> ReportedWallets = new HashSet<int>();
+        private static readonly List<int> DestroyedWalletIds = new List<int>(8);
         private static bool _reportedFailure;
 
         internal static void Tick()
@@ -134,10 +135,11 @@ namespace BetterKingdom.Collectors
 
         private static void RemoveDestroyedWallets()
         {
-            var dead = new List<int>();
+            DestroyedWalletIds.Clear();
             foreach (KeyValuePair<int, CapacityRecord> pair in Records)
-                if (pair.Value.Wallet == null) dead.Add(pair.Key);
-            for (int i = 0; i < dead.Count; i++) Records.Remove(dead[i]);
+                if (pair.Value.Wallet == null) DestroyedWalletIds.Add(pair.Key);
+            for (int i = 0; i < DestroyedWalletIds.Count; i++) Records.Remove(DestroyedWalletIds[i]);
+            DestroyedWalletIds.Clear();
         }
 
         private static void TryRestore(CapacityRecord record)

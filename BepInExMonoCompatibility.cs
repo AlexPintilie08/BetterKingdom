@@ -108,6 +108,10 @@ namespace BetterKingdom.Collectors
         private static readonly Dictionary<string, MethodInfo> Methods = new Dictionary<string, MethodInfo>();
         private static readonly Dictionary<string, Delegate> Getters = new Dictionary<string, Delegate>();
         private static readonly Dictionary<string, Delegate> Setters = new Dictionary<string, Delegate>();
+        private static readonly Dictionary<Type, Dictionary<string, MethodInfo>> NoArgumentMethods =
+            new Dictionary<Type, Dictionary<string, MethodInfo>>();
+        private static readonly Dictionary<MethodInfo, Delegate> NoArgumentInvokers =
+            new Dictionary<MethodInfo, Delegate>();
         private static readonly object CacheLock = new object();
 
         private delegate T ValueGetter<T>(object instance);
@@ -151,6 +155,122 @@ namespace BetterKingdom.Collectors
             object value = InvokeMethod(instance, methodName, arguments);
             return value == null ? default(T) : (T)value;
         }
+
+        internal static T Invoke<T>(object instance, string methodName)
+        {
+#if BETTERKINGDOM_MONO
+            if (instance == null) throw new ArgumentNullException(nameof(instance));
+            MethodInfo method = FindNoArgumentMethod(instance.GetType(), methodName);
+            if (method == null) throw new MissingMethodException(instance.GetType().FullName, methodName);
+            if (method.ReturnType == typeof(void) ||
+                (method.ReturnType != typeof(T) &&
+                    (method.ReturnType.IsValueType || !typeof(T).IsAssignableFrom(method.ReturnType))))
+            {
+                object reflected = InvokeMethod(instance, methodName, Array.Empty<object>());
+                return reflected == null ? default(T) : (T)reflected;
+            }
+
+            Func<object, T> invoker;
+            lock (CacheLock)
+            {
+                if (!NoArgumentInvokers.TryGetValue(method, out Delegate cached))
+                {
+                    cached = BuildNoArgumentInvoker<T>(method);
+                    NoArgumentInvokers[method] = cached;
+                }
+                invoker = (Func<object, T>)cached;
+            }
+            return invoker(instance);
+#else
+            object value = InvokeMethod(instance, methodName, Array.Empty<object>());
+            return value == null ? default(T) : (T)value;
+#endif
+        }
+
+        internal static void Invoke(object instance, string methodName)
+        {
+#if BETTERKINGDOM_MONO
+            if (instance == null) throw new ArgumentNullException(nameof(instance));
+            MethodInfo method = FindNoArgumentMethod(instance.GetType(), methodName);
+            if (method == null) throw new MissingMethodException(instance.GetType().FullName, methodName);
+            Action<object> invoker;
+            lock (CacheLock)
+            {
+                if (!NoArgumentInvokers.TryGetValue(method, out Delegate cached))
+                {
+                    cached = BuildNoArgumentInvoker(method);
+                    NoArgumentInvokers[method] = cached;
+                }
+                invoker = (Action<object>)cached;
+            }
+            invoker(instance);
+#else
+            InvokeMethod(instance, methodName, Array.Empty<object>());
+#endif
+        }
+
+#if BETTERKINGDOM_MONO
+        private static MethodInfo FindNoArgumentMethod(Type type, string name)
+        {
+            lock (CacheLock)
+            {
+                if (NoArgumentMethods.TryGetValue(type, out Dictionary<string, MethodInfo> methods) &&
+                    methods.TryGetValue(name, out MethodInfo cached)) return cached;
+
+                MethodInfo found = null;
+                for (Type current = type; current != null && found == null; current = current.BaseType)
+                {
+                    MethodInfo[] candidates = current.GetMethods(
+                        BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                    for (int i = 0; i < candidates.Length; i++)
+                    {
+                        MethodInfo candidate = candidates[i];
+                        if (candidate.Name == name && !candidate.ContainsGenericParameters &&
+                            candidate.GetParameters().Length == 0)
+                        { found = candidate; break; }
+                    }
+                }
+
+                if (!NoArgumentMethods.TryGetValue(type, out methods))
+                    NoArgumentMethods[type] = methods = new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
+                methods[name] = found;
+                return found;
+            }
+        }
+
+        private static Delegate BuildNoArgumentInvoker<T>(MethodInfo method)
+        {
+            var dynamicMethod = new DynamicMethod("BetterKingdom_Invoke_" + method.Name,
+                typeof(T), new[] { typeof(object) }, typeof(GameAccess), true);
+            ILGenerator il = dynamicMethod.GetILGenerator();
+            if (!method.IsStatic)
+            {
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Castclass, method.DeclaringType);
+            }
+            il.Emit(method.IsStatic || !method.IsVirtual || method.IsFinal ? OpCodes.Call : OpCodes.Callvirt, method);
+            if (method.ReturnType != typeof(T)) il.Emit(OpCodes.Castclass, typeof(T));
+            il.Emit(OpCodes.Ret);
+            return dynamicMethod.CreateDelegate(typeof(Func<object, T>));
+        }
+
+        private static Delegate BuildNoArgumentInvoker(MethodInfo method)
+        {
+            if (method.ReturnType != typeof(void))
+                throw new InvalidOperationException("Method is not a no-argument void method: " + method.DeclaringType.FullName + "." + method.Name);
+            var dynamicMethod = new DynamicMethod("BetterKingdom_Invoke_" + method.Name,
+                typeof(void), new[] { typeof(object) }, typeof(GameAccess), true);
+            ILGenerator il = dynamicMethod.GetILGenerator();
+            if (!method.IsStatic)
+            {
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Castclass, method.DeclaringType);
+            }
+            il.Emit(method.IsStatic || !method.IsVirtual || method.IsFinal ? OpCodes.Call : OpCodes.Callvirt, method);
+            il.Emit(OpCodes.Ret);
+            return dynamicMethod.CreateDelegate(typeof(Action<object>));
+        }
+#endif
 
         internal static void Invoke(object instance, string methodName, params object[] arguments)
         {

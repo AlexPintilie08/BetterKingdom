@@ -1,5 +1,52 @@
 # macOS Apple Silicon port status
 
+## Deep Engine Optimization — 2.4.0-alpha.1 — 2026-12-12
+
+## Target and baseline
+
+- Installed target: Kingdom Two Crowns 2.5.3, Steam build `27314101` / revision `25987`, Unity `6000.3.8f1`, Mono on Apple Silicon. Release uses BepInEx 5.4.23.6 and the installed Managed assemblies.
+- Branch began at `b3cee933b19fae6ead9073215b08978f9f4d7b27` (`b3cee93`, Army defense fix), clean and equal to its remote tracking branch. A verified baseline Git bundle is `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.3.2-baseline-before-2.4.0-alpha.1-20261212/betterkingdom-macos-port-b3cee93.bundle`, SHA-256 `e94f34bf1de93cc5b73f6b262c5c2d2155a88e98db6463056b9cf4832284134c`.
+- The 2.4 work is a static, source-backed optimization pass. It is not a measured gameplay performance overhaul: the game was not started and no automated tests, harness, smoke run or gameplay session were performed.
+
+## Implemented structural optimizations
+
+| Subsystem | Status | Before → after | Complexity/frequency evidence and limit |
+|---|---|---|---|
+| AutoBanker stock | **IMPLEMENTED** | Scene-wide `Droppable` discovery plus repeated traversal → incremental native shop registry and `PayableShop.GetItemCount()` over bounded shop slots. | Planning changes from traversing all scene Droppables, `O(D)`, to bounded shop work `O(S × C)` per evaluation, where S is active shops and C is each shop's native slot count. Post-payment verification is `O(C)` for the selected shop. A repair scan of native shops remains every 8 seconds; payment callbacks, stock delta, wallet/bank reconciliation and persistence are still live. |
+| AutoBanker component discovery | **IMPLEMENTED** | Repeated `GetComponent<Baker/ShopTag>` and scene-wide Baker scan → cached stable component references on the existing registry. | Component discovery is refreshed with the eight-second registry interval. Price, prefab, busy state, scene and authority are still read live. Verbose shop discovery now runs every 30 seconds instead of every 5. |
+| Population fallback | **IMPLEMENTED** | Global `Peasant` object search on the no-smart-recruitment fallback → native `Kingdom.characters` traversal. | `O(N)` only when the shared 0.45-second population snapshot is unavailable and SmartRecruitment is off; no Unity scene search. |
+| Bakery recruitment | **IMPLEMENTED** | Call native closest-Beggar search for every assignment, `O(B × R)` → one eligible candidate snapshot and sort, then live revalidation, `O(B log B + R)`. | B is active Beggars and R is assignments in one synchronous pass. The native `ComeToBaker`, reservation list, movement and recruitment remain authoritative. Multiple-Bakery gameplay behavior still needs manual validation. |
+| Knight escort cap | **IMPLEMENTED** | A Harmony prefix checked every active `Knight.Update` → cap set at native Awake and existing Knights reconciled only on `ArchersPerKnight`/Army-enable config changes. | Removes one Better Kingdom hook per active Knight per frame; setting change walks current Knights once, `O(K)`. The installed native Knight source reads `_maxArchers` in Update and has no later write. Other mods that mutate it without changing config are not polled. |
+| Mono no-argument reflection | **IMPLEMENTED** | `MethodInfo.Invoke` and repeated method-key creation on each no-arg call → cached `Func`/`Action` delegates generated once per method on Mono. | One resolution/delegate build per runtime type and method; subsequent calls are direct delegate invokes. Argument-taking and Windows IL2CPP calls retain existing reflection behavior. |
+| Army wall components | **IMPLEMENTED** | `GetComponent<Wall>` on each defensive target/check → component reference cached by side, GameObject identity and scene. | Component discovery is one-time per wall identity and invalidated with existing wall/context geometry invalidations. Wall integrity, current scene, authority, bounds and collider safety still get checked; no target or physics result is cached beyond existing rules. |
+| NPC Banking snapshots | **IMPLEMENTED** | Two managed non-coin arrays per confirmed transfer, plus one for rollback → three reusable fixed buffers. | Removes steady snapshot array allocations while keeping all currency-by-currency verification and conservative rollback. Transfers remain serialized on Unity's main thread. |
+| Player wallet cleanup | **IMPLEMENTED** | New destroyed-wallet ID `List` each one-second pass → one reusable list. | Removes one small list allocation per cleanup pass; tracked-wallet pruning still walks the tracked records. |
+| Persistence clones and JSON | **PARTIAL** | Deep clones and atomic sidecar writes are unchanged. Newtonsoft serializer/settings were already reused. | Ledger is capped at 32 island entries; deep copy still isolates pending reservations and rollback. No serialization or atomic-write optimization was made without runtime timing evidence. |
+
+## Audited, unchanged engine systems
+
+| Subsystem | Status | Finding / reason |
+|---|---|---|
+| Native NPC state machines, Mover and pathfinding | **NOT IMPLEMENTED** | Static source review found no behavior-equivalent shared cache or safe generic throttle. Native responses and state transitions were left intact. |
+| Physics2D and wallet coin rigidbodies | **NOT IMPLEMENTED** | No runtime physics profile was available. Solver settings, collision matrix, fixed step, coin sleeping, colliders and pooling were not changed. `CoinBagScale=0.14`, gems, physical coin count, wallet rules and Q/E remain unchanged. |
+| Combat and projectiles | **PARTIAL** | Existing opt-in shot-time Archer selector remains disabled by default; its native `BestShot`/obstacle screening is unchanged. No projectile scans, damage, trajectories or attack cadence were altered. |
+| Rendering/GPU/HUD and audio | **NOT IMPLEMENTED** | No frame/GPU/audio trace was available. No NPC culling, render batching, animation, HUD cadence, sound suppression or quality setting was changed. |
+| Fast Time | **PARTIAL** | Existing 1×/2×/5× controls and safeguards are preserved. No scaled/unscaled time scheduling was changed without gameplay validation. |
+| Runtime performance metrics | **PARTIAL** | Existing opt-in `RuntimePerformanceDiagnostics` remains available, but session logs supplied no frame percentiles or module timings. No new diagnostic-only subsystem was added. |
+
+## Profiling limitation
+
+No `.trace`/`.atrc` capture was present. `xctrace` could not run because active developer tools are Command Line Tools rather than Xcode (`xcode-select: error: tool 'xctrace' requires Xcode`). Existing BepInEx/Unity logs had no P95/P99, module CPU or managed allocation aggregates. Therefore there are no before/after FPS, frame-time, GC, power or 300–500 NPC measurements in this report. Those require a normal gameplay session and manual/runtime profiling later.
+
+## Build and installation
+
+- Command: `dotnet build BetterKingdom.Collectors.csproj -c Release -p:BetterKingdomPlatform=macOS -p:ManagedPath='<installed game>/KingdomTwoCrowns.app/Contents/Resources/Data/Managed' -p:BepInExRoot='<installed game>' -p:OutputPath=/tmp/betterkingdom-2.4.0-alpha.1-release/`
+- Result: **0 warnings, 0 errors**. Artifact: `/tmp/betterkingdom-2.4.0-alpha.1-release/BetterKingdom.dll`; SHA-256 `f4613fc7c4a0077159bf05c772eb3abb7834d748d0002c71f8c70553ac1584a7`. The installed DLL hash matches exactly.
+- Only one `BetterKingdom*.dll` was present under BepInEx/plugins before installation and after. Active config SHA-256 remained `91620a33713a6313b5a8e339ad1eeda475df80f20d01ba35bcd2b2a2cbe58154`.
+- A fresh process check found the game closed immediately before installation. Only the plugin DLL and matching `.deps.json` were replaced. No saves, Unity assets, Steam launch settings, or other gameplay mods were changed.
+- Persistent rollback directory: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.3.2-before-2.4.0-alpha.1-20261212`. It contains the previous plugin directory, exact active config, `SHA256SUMS`, and [`restore.sh`](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.3.2-before-2.4.0-alpha.1-20261212/restore.sh>); the script checks hashes and refuses to restore while the game process is open.
+
+
 # Army defense positioning fix — 2.3.2-alpha.1 — 2026-12-11
 
 ### Cause and implementation

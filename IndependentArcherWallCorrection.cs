@@ -96,6 +96,15 @@ namespace BetterKingdom.Collectors
             internal Bounds Bounds;
         }
 
+        private struct SideWallComponentCache
+        {
+            internal GameObject WallObject;
+            internal int WallObjectId;
+            internal IntPtr WallObjectPointer;
+            internal int SceneHandle;
+            internal Wall Component;
+        }
+
         private struct KnightDefenseTargetState
         {
             internal IntPtr KnightPointer;
@@ -222,6 +231,7 @@ namespace BetterKingdom.Collectors
         private static readonly Dictionary<IntPtr, PhysicalColliderCache> WallObstacleColliders =
             new Dictionary<IntPtr, PhysicalColliderCache>(8);
         private static readonly SideWallBoundsCache[] SideWallBounds = new SideWallBoundsCache[2];
+        private static readonly SideWallComponentCache[] SideWallComponents = new SideWallComponentCache[2];
         private static readonly Dictionary<int, KnightDefenseTargetState> KnightDefenseTargets =
             new Dictionary<int, KnightDefenseTargetState>(16);
         private static readonly Dictionary<int, Archer> TrackedArchers = new Dictionary<int, Archer>(64);
@@ -525,7 +535,7 @@ namespace BetterKingdom.Collectors
                         return;
                     }
 
-                    Wall wall = wallObject.GetComponent<Wall>();
+                    Wall wall = GetCachedWallComponent(wallObject, side);
                     if (wall == null || !wall.isIntact)
                     {
                         UpdateArcherDiagnostic(archerId, archer, ArcherDiagnosticStage.WallNotIntact, true, rightSide);
@@ -838,7 +848,7 @@ namespace BetterKingdom.Collectors
                     int knightId = knight.GetInstanceID();
                     if (knightPointer == IntPtr.Zero || knightId == 0) return;
                     GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-                    Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+                    Wall wall = GetCachedWallComponent(wallObject, side);
                     if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero)
                     {
                         _knightMissingWallRefusals[sideIndex]++;
@@ -988,6 +998,7 @@ namespace BetterKingdom.Collectors
         private static void InvalidateSideWallBounds()
         {
             Array.Clear(SideWallBounds, 0, SideWallBounds.Length);
+            Array.Clear(SideWallComponents, 0, SideWallComponents.Length);
         }
 
         /// <summary>
@@ -1104,7 +1115,7 @@ namespace BetterKingdom.Collectors
             rejection = NativeGuardReject.Wall;
             float centerX = kingdom.CampfireWorldPosition;
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-            Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+            Wall wall = GetCachedWallComponent(wallObject, side);
             if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero ||
                 !Finite(centerX) || !Finite(wall.transform.position.x) ||
                 (side == Side.Right ? wall.transform.position.x <= centerX : wall.transform.position.x >= centerX))
@@ -1395,7 +1406,7 @@ namespace BetterKingdom.Collectors
                 }
 
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[assignment.Side];
-                Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+                Wall wall = GetCachedWallComponent(wallObject, assignment.Side);
                 if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) != assignment.WallPointer)
                 {
                     _nativeDepthRedistributionPending = true;
@@ -1524,7 +1535,7 @@ namespace BetterKingdom.Collectors
             ArmySideDiagnostics summary, DefenderDiagnosticKind kind)
         {
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-            Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+            Wall wall = GetCachedWallComponent(wallObject, side);
             if (wall == null || !wall.isIntact)
             {
                 summary.NoIntactWall++;
@@ -1582,7 +1593,7 @@ namespace BetterKingdom.Collectors
             int sideIndex, bool overridden)
         {
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-            Wall wall = wallObject == null ? null : wallObject.GetComponent<Wall>();
+            Wall wall = GetCachedWallComponent(wallObject, side);
             string wallId = wallObject == null ? "none" : wallObject.GetInstanceID().ToString(CultureInfo.InvariantCulture);
             string wallState = wall == null ? "unavailable" : wall.isIntact ? "intact" : "broken";
             string wallEdge = summary.HasWallEdge ? F(summary.WallInteriorEdge) : "unavailable";
@@ -2342,7 +2353,7 @@ namespace BetterKingdom.Collectors
                 GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition") || state.GeometryRevision != _geometryRevision) return false;
             Side side = state.IsRightSide ? Side.Right : Side.Left;
             GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-            Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+            Wall wall = GetCachedWallComponent(wallObject, side);
             return GameAccess.Read<Side>(archer, "_guardSide") == side && wall != null && wall.isIntact &&
                 NativeObjectIdentity.Get(wall) == state.WallPointer && state.HasColliderGeometry &&
                 kingdom.IsWithinIntactWalls(state.AppliedTargetX) &&
@@ -2510,7 +2521,8 @@ namespace BetterKingdom.Collectors
             try
             {
                 GameObject wallObject = kingdom.intactWall[state.NativeTargetX > kingdom.CampfireWorldPosition ? Side.Right : Side.Left];
-                if (wallObject != null) wall = wallObject.GetComponent<Wall>();
+                if (wallObject != null) wall = GetCachedWallComponent(wallObject,
+                    state.NativeTargetX > kingdom.CampfireWorldPosition ? Side.Right : Side.Left);
             }
             catch { }
             Side side = state.NativeTargetX > kingdom.CampfireWorldPosition ? Side.Right : Side.Left;
@@ -2542,7 +2554,7 @@ namespace BetterKingdom.Collectors
                 if (GameAccess.Read<Side>(archer, "_guardSide") != side) return;
 
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-                Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+                Wall wall = GetCachedWallComponent(wallObject, side);
                 if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) == IntPtr.Zero || NativeObjectIdentity.Get(wall) != state.WallPointer)
                     return;
 
@@ -2726,6 +2738,39 @@ namespace BetterKingdom.Collectors
             return found;
         }
 
+        private static Wall GetCachedWallComponent(GameObject wallObject, Side side)
+        {
+            int index = side == Side.Left ? 0 : side == Side.Right ? 1 : -1;
+            if (index < 0 || wallObject == null || !wallObject.activeInHierarchy) return null;
+            try
+            {
+                int instanceId = wallObject.GetInstanceID();
+                IntPtr pointer = NativeObjectIdentity.Get(wallObject);
+                int sceneHandle = wallObject.scene.handle;
+                if (instanceId == 0 || pointer == IntPtr.Zero) return null;
+
+                SideWallComponentCache cached = SideWallComponents[index];
+                if (cached.WallObjectId == instanceId && cached.WallObjectPointer == pointer &&
+                    cached.SceneHandle == sceneHandle && cached.WallObject == wallObject &&
+                    cached.Component != null && cached.Component.gameObject == wallObject &&
+                    NativeObjectIdentity.Get(cached.Component) != IntPtr.Zero)
+                    return cached.Component;
+
+                Wall component = wallObject.GetComponent<Wall>();
+                if (component == null) return null;
+                SideWallComponents[index] = new SideWallComponentCache
+                {
+                    WallObject = wallObject,
+                    WallObjectId = instanceId,
+                    WallObjectPointer = pointer,
+                    SceneHandle = sceneHandle,
+                    Component = component
+                };
+                return component;
+            }
+            catch { return null; }
+        }
+
         private static bool TryGetCachedWallBounds(Wall wall, Side side, out Bounds bounds, out string failureReason)
         {
             bounds = default;
@@ -2821,7 +2866,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 GameObject wallObject = kingdom.intactWall == null ? null : kingdom.intactWall[side];
-                Wall wall = wallObject == null || !wallObject.activeInHierarchy ? null : wallObject.GetComponent<Wall>();
+                Wall wall = GetCachedWallComponent(wallObject, side);
                 if (wall == null || !wall.isIntact || NativeObjectIdentity.Get(wall) != expectedWallPointer) return;
 
                 float centerX = kingdom.CampfireWorldPosition;

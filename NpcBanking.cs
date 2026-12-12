@@ -58,6 +58,9 @@ namespace BetterKingdom.Collectors
         private const float ReconcileIntervalSeconds = 15f;
         private const int WalletsPerFrame = 16;
         private static readonly CurrencyType[] CurrencyTypes = (CurrencyType[])Enum.GetValues(typeof(CurrencyType));
+        private static readonly int[] BeforeNonCoinBalances = new int[CurrencyTypes.Length];
+        private static readonly int[] AfterNonCoinBalances = new int[CurrencyTypes.Length];
+        private static readonly int[] RollbackNonCoinBalances = new int[CurrencyTypes.Length];
         private static readonly HashSet<int> BusyWallets = new HashSet<int>();
         private static readonly HashSet<string> ReportedStates = new HashSet<string>(StringComparer.Ordinal);
         private static readonly Dictionary<int, WalletEntry> WalletRegistry = new Dictionary<int, WalletEntry>();
@@ -178,6 +181,9 @@ namespace BetterKingdom.Collectors
             WalletRegistry.Clear();
             PendingWalletQueue.Clear();
             PendingWalletIds.Clear();
+            Array.Clear(BeforeNonCoinBalances, 0, BeforeNonCoinBalances.Length);
+            Array.Clear(AfterNonCoinBalances, 0, AfterNonCoinBalances.Length);
+            Array.Clear(RollbackNonCoinBalances, 0, RollbackNonCoinBalances.Length);
             BusyWallets.Clear();
             _contextKingdomId = kingdomId;
             _contextIsland = island;
@@ -299,7 +305,7 @@ namespace BetterKingdom.Collectors
             try
             {
                 total = wallet.TotalCurrency;
-                nonCoinBalances = SnapshotNonCoins(wallet, out nonCoinTotal);
+                nonCoinBalances = SnapshotNonCoins(wallet, BeforeNonCoinBalances, out nonCoinTotal);
                 if (total < 0 || (long)coins + nonCoinTotal != total)
                 {
                     Report("wallet-total-" + profession, profession + " Wallet total does not reconcile to its currencies; no transfer was made.");
@@ -328,7 +334,7 @@ namespace BetterKingdom.Collectors
                 int bankActual = GameAccess.Read<int>(banker, "_stashedCoins");
                 int afterTotal = wallet.TotalCurrency;
                 int afterNonCoinTotal;
-                int[] afterNonCoins = SnapshotNonCoins(wallet, out afterNonCoinTotal);
+                int[] afterNonCoins = SnapshotNonCoins(wallet, AfterNonCoinBalances, out afterNonCoinTotal);
                 if (wallet.Coins != personalReserve || afterNonCoinTotal != nonCoinTotal ||
                     !BalancesMatch(nonCoinBalances, afterNonCoins) ||
                     (long)wallet.Coins + afterNonCoinTotal != afterTotal ||
@@ -409,9 +415,11 @@ namespace BetterKingdom.Collectors
             return second != null && second.wallet == wallet;
         }
 
-        private static int[] SnapshotNonCoins(Wallet wallet, out int total)
+        private static int[] SnapshotNonCoins(Wallet wallet, int[] balances, out int total)
         {
-            int[] balances = new int[CurrencyTypes.Length];
+            if (balances == null || balances.Length != CurrencyTypes.Length)
+                throw new InvalidOperationException("non-coin balance buffer does not match the native CurrencyType set");
+            Array.Clear(balances, 0, balances.Length);
             total = 0;
             for (int i = 0; i < CurrencyTypes.Length; i++)
             {
@@ -454,7 +462,7 @@ namespace BetterKingdom.Collectors
                     if (CurrencyTypes[i] != CurrencyType.Coins && wallet.GetCurrency(CurrencyTypes[i]) != nonCoins[i])
                         wallet.SetCurrency(CurrencyTypes[i], nonCoins[i]);
                 int afterOtherTotal;
-                int[] afterNonCoins = SnapshotNonCoins(wallet, out afterOtherTotal);
+                int[] afterNonCoins = SnapshotNonCoins(wallet, RollbackNonCoinBalances, out afterOtherTotal);
                 if (wallet.Coins != coins || !BalancesMatch(nonCoins, afterNonCoins) || wallet.TotalCurrency != total)
                     Report("rollback-wallet-incomplete", "NPC Wallet rollback did not restore its exact currency snapshot.");
             }

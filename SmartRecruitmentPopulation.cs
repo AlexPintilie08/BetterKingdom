@@ -77,6 +77,54 @@ namespace BetterKingdom.Collectors
             }
         }
 
+        internal static bool TryCountAvailablePeasantsFromNativeRegistry(Kingdom kingdom,
+            out int count, out string reason)
+        {
+            count = 0;
+            reason = null;
+            if (kingdom == null) { reason = "native Kingdom is unavailable"; return false; }
+            try
+            {
+                Scene activeScene = SceneManager.GetActiveScene();
+                if (!activeScene.IsValid() || !activeScene.isLoaded)
+                { reason = "active playable scene is unavailable"; return false; }
+                IEnumerable<Character> characters = kingdom.characters;
+                if (characters == null)
+                { reason = "native Kingdom.characters registry is unavailable"; return false; }
+
+                SeenCharacterIds.Clear();
+                try
+                {
+                    foreach (Character character in characters)
+                    {
+                        if (character == null)
+                        { reason = "native Kingdom.characters contains a null entry"; return false; }
+                        GameObject owner = character.gameObject;
+                        if (owner == null || !character.isActiveAndEnabled || !owner.activeInHierarchy) continue;
+                        Scene characterScene = owner.scene;
+                        if (!characterScene.IsValid() || !characterScene.isLoaded || characterScene.handle != activeScene.handle) continue;
+
+                        int instanceId = character.GetInstanceID();
+                        if (instanceId == 0 || !SeenCharacterIds.Add(instanceId))
+                        { reason = "native Kingdom.characters contains an invalid or duplicate active Character identity"; return false; }
+
+                        if (owner.GetComponent<Peasant>() == null || owner.GetComponent<Farmer>() != null ||
+                            owner.GetComponent<Worker>() != null || owner.GetComponent<Archer>() != null ||
+                            owner.GetComponent<Knight>() != null) continue;
+                        count++;
+                    }
+                    return true;
+                }
+                finally { SeenCharacterIds.Clear(); }
+            }
+            catch (Exception ex)
+            {
+                count = 0;
+                reason = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
         private static bool TryReadFresh(Kingdom kingdom, out SmartPopulationSnapshot snapshot, out string reason)
         {
             snapshot = default(SmartPopulationSnapshot);
