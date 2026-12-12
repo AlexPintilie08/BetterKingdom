@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.5.1-alpha.1 — 2026-12-12
+
+### Hot-path changes
+
+- `NativeShopProductRegistry.TryGetCounts`: replaced per-evaluation traversal of each shop's tracked product dictionary (`O(T)` per eligible shop) with aggregate counts updated on add, pickup, disable and removal (`O(1)` lookup/update). A full active-`Droppable` reconciliation remains `O(D)` at startup and once per 8 seconds; after the initial seed its first repair is offset by 4 seconds from the 8-second native shop scan. Native shop capacity, product identity, payments and confirmation are still read live.
+- `ArmyTuning.PrepareArrowDamage`: removed per-arrow `GetComponent<Archer>()` from the cached path with O(1) GameObject-owner lookup. The O(1) Archer membership cache originated in 2.5.0; native `Kingdom.AddArcher`/`RemoveArcher` update both indexes and the authoritative collection is refreshed O(A) every 8 seconds. Duplicate Archer components on one GameObject fail over to the original component/list check.
+- `BakeryIntegration`: reduced native `PayableShop.GetItemCount()` calls from up to one per assignment to one per batch, removing repeated native slot scans while preserving live reservation counts and native Beggar eligibility checks.
+- The opt-in 15-second profiler report includes current island and Player 1/2 coin counts alongside population and Fast Time context.
+
+### Static audit and limits
+
+- Audited the requested AutoBanker, NPC Banking, Smart Recruitment, Bakery, Mono compatibility, runtime driver, Archer wall correction and performance diagnostics hot paths. Existing caches and bounded scans were retained where caching could hide native spawn/despawn, campaign, authority or transaction changes. Urgent payment, input and defensive updates were not put behind a shared scheduler.
+- Unity 6 CoreModule exposes `ProfilerRecorder` and handle enumeration APIs. The installed player was closed and no live marker inventory was available, so no native marker names were guessed or subscribed to.
+- No changes were made to native AI/pathfinding, Physics2D, CurrencyBag bodies, coins, gems, scale `0.14`, capacity `10000`, economy, saves or assets. Their semantics could not be optimized safely from the available evidence.
+- No runtime performance session was available: historical logs contain no current 2.5.0 profiling aggregate. No CPU/GPU bottleneck or FPS/P95/P99 improvement is claimed; targets remain targets pending a manual comparison session.
+
+### Delivery
+
+- BepInEx metadata version: `2.5.1`; package label: `2.5.1-alpha.1`.
+- Release target: installed Kingdom Two Crowns 2.5.3 / Steam build 27314101 / Unity 6000.3.8f1 Mono / Apple Silicon. Build hash, backup and install details are recorded in [MACOS_PORT.md](MACOS_PORT.md).
+- No test, harness, smoke run or game launch was performed.
+
 ## 2.5.0-alpha.1 — 2026-12-12
 
 ### Native hot-path corrections

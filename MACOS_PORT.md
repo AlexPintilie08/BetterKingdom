@@ -1,5 +1,32 @@
 # macOS Apple Silicon port status
 
+# macOS port delivery — Better Kingdom 2.5.1-alpha.1
+
+## Runtime evidence
+
+- Baseline: `1888b9db08e98cb588a30c3671c6ca1bb86aa385`, branch `macos-port`. Installed game: Kingdom Two Crowns 2.5.3, Steam build `27314101`, Unity `6000.3.8f1`, Mono, Apple Silicon. The originally requested 2.5.1/build 27203942 is no longer installed.
+- Implementation source commit: `0378b0984ca6bd5fa84a759d5c6cdb5c344e27bc` (`perf: eliminate Better Kingdom hot-path traversals`).
+- The game process was closed during analysis and remained closed for installation. The available BepInEx `LogOutput.log` is dated 2026-12-11 22:22:31 (89,829 bytes). It has no `Better Kingdom performance` aggregates or ProfilerRecorder marker inventory for the installed 2.5.0 plugin. Existing evidence therefore cannot identify CPU, GPU, Physics2D, AI or GC as the live bottleneck. No FPS, frame-percentile, energy or memory improvement is claimed.
+- The installed `UnityEngine.CoreModule.dll` exposes public `Unity.Profiling.ProfilerRecorder`, `ProfilerCategory`, and `ProfilerRecorderHandle.GetAvailable` APIs. API presence is verified from local assembly metadata; actual marker handles are only enumerable in a running player. With the no-launch constraint, no marker strings were guessed and no native recorder was added.
+
+## Changes and acceptance characteristics
+
+| Method / path | Concrete repeated work before | After and frequency | Complexity and allocations | Behavioral risk and fallback |
+|---|---|---|---|---|
+| `NativeShopProductRegistry.TryGetCounts` → AutoBanker shop evaluation | For each eligible shop in a routine AutoBuy evaluation (normally every 0.5 s), walked and revalidated every product linked to that shop. | Reads precomputed per-shop tool/bread counts in O(1). Add, pickup, disable and removal callbacks update in O(1). Full scene reconciliation remains O(D) at startup and once per 8 s; after the initial seed its first repair is 4 s later, then every 8 s. The separate native shop repair remains every 8 s. | Removes repeated per-product Unity/native property and identity checks. The old dictionary enumerator did not allocate a per-call heap object, so no managed allocation reduction is claimed. | Lifecycle/cache drift could change reservation counts. The code fails closed on identity/type ambiguity. `NativePerformance.EnableShopProductRegistry=false` selects the old compatibility scene scan. Native shop capacity, price, payment and transaction confirmation remain live. |
+| `ArmyTuning.PrepareArrowDamage` owner resolution | Every arrow damage hook called `arrow.archer.GetComponent<Archer>()`; membership then used the 2.5.0 O(1) cache when ready. | Looks up the owner GameObject ID in a second O(1) map per hit. `Kingdom.AddArcher`/`RemoveArcher` maintain both indexes; authoritative `Kingdom.Archers` refresh stays O(A) every 8 s/context change. | Removes one per-hit component lookup; no per-hit collection or managed allocation was added. Refresh remains O(A) and allocates only on the existing bounded refresh path. | Stale or duplicate-component ownership could misclassify damage. Pointer and GameObject identity are verified; duplicate Archer components use the previous GetComponent plus membership/native-list fallback. `NativePerformance.EnableArcherMembershipCache=false` selects the compatibility path. |
+| `BakeryIntegration` synchronous assignment batch | Read `PayableShop.GetItemCount()` once before the batch and again at the start of each assignment: up to R+1 native slot scans for R assignments. | Reads native stock once per batch; live Baker reservation count and Beggar eligibility are still checked per assignment. | Native slot scan count changes from O(R) calls (each inspecting C slots) to one call: O((R+1)C) becomes O(C+R) for stock plus assignment bookkeeping. No managed allocation reduction is claimed. | A concurrent slot mutation mid-batch could stale the initial count. Unity executes this synchronous loop on its main thread; local Mono IL confirms `ComeToBaker` and `AddBeggar` only update BeggarCamp/Baker reservations. Next batch reads stock again. |
+
+No shared global budget scheduler or generic AI throttling was added. Input is checked per frame; AutoBuy transactions, Quick Withdraw, NPC Banking, and defensive reactions retain their existing prompt/authority checks. Shop/product maintenance is phase-offset, while population and wallet snapshots retain their existing bounded invalidation intervals. The rest of the requested hot paths were audited: no behavior-equivalent change was justified for native AI, Physics2D, CurrencyBag, Unity object lookup lifetime, or Mono reflection caches.
+
+## Build, install, and recovery
+
+- BepInEx metadata version `2.5.1`; package/informational version `2.5.1-alpha.1`.
+- Release build targeted `netstandard2.1` and used the installed BepInEx 5.4.23.6 and local Unity/Assembly-CSharp Mono assemblies. Build output: `/tmp/betterkingdom-2.5.1-alpha.1-release/BetterKingdom.dll`; compiler result: 0 warnings, 0 errors. DLL SHA-256: `ff94a842815dc52b7636241f0665fceeed947526cd765bf40069bf15d8feac07`. Dependency manifest SHA-256: `8509801bb4d92791c5b3ec87540f945e8f036ebfe837af50f5362f52f5a7ed97`.
+- Installed only `BetterKingdom.dll` and its matching `.deps.json` to `BepInEx/plugins/BetterKingdom/`. A recursive plugin scan found exactly one `BetterKingdom.dll`. The active config stayed byte-identical (SHA-256 `de8039e0d48411b32b21a20802d2c4535e092f09be5e9a14f4e64be8de83349e`); all gameplay settings were preserved.
+- Persistent pre-install backup: `/Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.5.0-alpha.1-before-2.5.1-alpha.1-20261212`. It contains the prior plugin directory, active config, `SHA256SUMS`, and [`restore.sh`](</Users/alex/Library/Application Support/KingdomTwoCrowns-CodexBackups/BetterKingdom-2.5.0-alpha.1-before-2.5.1-alpha.1-20261212/restore.sh>), which refuses to restore while the game is open. Original DLL/deps/config hashes are recorded in that manifest.
+- No saves or Unity assets were modified. No game launch, automated tests, harness, smoke run or gameplay session occurred. Manual validation remains for Harmony/lifecycle behavior, product reservation reconciliation, arrow owner mapping, Bakery batch stock, and the new profiler context line.
+
 ## Native Engine Performance Overhaul — 2.5.0-alpha.1 — 2026-12-12
 
 ### Target and baseline
