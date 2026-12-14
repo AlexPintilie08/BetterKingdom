@@ -33,7 +33,10 @@ namespace BetterKingdom.Collectors
         internal const int LineSpacing = 3;
         internal const float CurrencyRefreshSeconds = 0.2f;
         internal const float BankRefreshSeconds = 0.5f;
-        internal const float PopulationRefreshSeconds = 0.5f;
+        // Currency stays on its 0.2-second path. Population, assignment and wall
+        // snapshots are display-only and do not need to rescan the native registries
+        // at AutoBuy's 0.5-second planning cadence.
+        internal const float PopulationRefreshSeconds = 1f;
         internal const float FarmRefreshSeconds = 1f;
         internal const float SceneObjectDiscoverySeconds = 1.5f;
         private static readonly Dictionary<char, string[]> Glyphs = BuildGlyphs();
@@ -109,11 +112,62 @@ namespace BetterKingdom.Collectors
             while (size > minimumSize)
             {
                 int scale = PixelScale(size);
-                int lines = WrapLines(text, maximumWidth, scale).Length;
+                int lines = CountWrappedLines(text, maximumWidth, scale);
                 if (MeasureHeight(lines, scale) <= availableHeight) break;
                 size--;
             }
             return size;
+        }
+
+        // The fit check runs whenever HUD text changes. Count wrapped rows in place so
+        // a wallet/bank update does not allocate split arrays, word arrays, Lists, or
+        // temporary StringBuilders before the cached pixel texture is refreshed.
+        internal static int CountWrappedLines(string text, int maximumWidth, int scale)
+        {
+            text = text ?? string.Empty;
+            int maxCharacters = Math.Max(1, Math.Max(1, maximumWidth) /
+                ((GlyphWidth + GlyphSpacing) * Math.Max(1, scale)));
+            int count = 0;
+            int lineStart = 0;
+            for (int i = 0; i <= text.Length; i++)
+            {
+                if (i < text.Length && text[i] != '\n') continue;
+                int lineEnd = i;
+                while (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd--;
+                count += CountWrappedRange(text, lineStart, lineEnd, maxCharacters);
+                lineStart = i + 1;
+            }
+            return count;
+        }
+
+        private static int CountWrappedRange(string text, int start, int end, int maxCharacters)
+        {
+            if (end - start <= maxCharacters) return 1;
+            int rows = 0;
+            int currentWidth = 0;
+            int cursor = start;
+            bool foundWord = false;
+            while (cursor < end)
+            {
+                while (cursor < end && text[cursor] == ' ') cursor++;
+                if (cursor >= end) break;
+                int wordStart = cursor;
+                while (cursor < end && text[cursor] != ' ') cursor++;
+                int wordLength = cursor - wordStart;
+                foundWord = true;
+                if (wordLength > maxCharacters)
+                {
+                    if (currentWidth > 0) { rows++; currentWidth = 0; }
+                    rows += (wordLength + maxCharacters - 1) / maxCharacters;
+                }
+                else if (currentWidth == 0) currentWidth = wordLength;
+                else if (currentWidth + 1 + wordLength > maxCharacters)
+                { rows++; currentWidth = wordLength; }
+                else currentWidth += 1 + wordLength;
+            }
+            if (currentWidth > 0) rows++;
+            else if (!foundWord) rows++;
+            return rows;
         }
 
         internal static bool TryValidateWorkerCounts(int registered, int observed, int busy, out int free)
@@ -192,6 +246,8 @@ namespace BetterKingdom.Collectors
                 case "PikeLeft":
                 case "PikeRight":
                 case "Pike_OLDHANDLE": category = HudToolCategory.Pike; return true;
+                case "NinjaLeft":
+                case "NinjaRight": category = HudToolCategory.Ninja; return true;
                 default: category = HudToolCategory.Other; return true;
             }
         }
@@ -205,6 +261,9 @@ namespace BetterKingdom.Collectors
 
         internal static int MeasureWidth(string line, int scale)
         { return string.IsNullOrEmpty(line) ? 0 : line.Length * (GlyphWidth + GlyphSpacing) * Math.Max(1, scale); }
+
+        internal static int MeasureWidth(int characterCount, int scale)
+        { return Math.Max(0, characterCount) * (GlyphWidth + GlyphSpacing) * Math.Max(1, scale); }
 
         internal static int MeasureHeight(int lineCount, int scale)
         {
@@ -349,6 +408,7 @@ namespace BetterKingdom.Collectors
         Hammer,
         Scythe,
         Pike,
+        Ninja,
         Other
     }
 }

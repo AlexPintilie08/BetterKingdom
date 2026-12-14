@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace BetterKingdom.Collectors
 {
-    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.5.1")]
+    [BepInPlugin("betterkingdom.collectors", "Better Kingdom", "2.6.0")]
     public sealed class Plugin : BasePlugin
     {
         internal static ManualLogSource LogSource;
@@ -38,6 +38,8 @@ namespace BetterKingdom.Collectors
         internal static ConfigEntry<bool> DiagnosticRunVillageHUD;
         internal static ConfigEntry<bool> DiagnosticRunWallIntegrity, DiagnosticRunDayClock;
         internal static ConfigEntry<int> WorkerTarget, ReservePeasants;
+        internal static ConfigEntry<bool> EnableSpecialistAutoRecruitment;
+        internal static ConfigEntry<int> SpecialistTargetPerSide;
         internal static ConfigEntry<float> AutomationInterval;
         internal static ConfigEntry<string> CampaignKey;
         internal static ConfigEntry<bool> EnableIntegratedDayClock, IntegratedDayClockVisible;
@@ -92,8 +94,8 @@ namespace BetterKingdom.Collectors
                 {
                     if (LogSource != null) LogSource.LogWarning(message);
                 });
-                SmokeLog.StartSession("2.5.1-alpha.1");
-                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.5.1-alpha.1 (metadata 2.5.1).", true);
+                SmokeLog.StartSession("2.6.0-alpha.1");
+                SmokePoint("SMOKE-001", "PASS", "BepInEx invoked Plugin.Load; GUID=betterkingdom.collectors; Version=2.6.0-alpha.1 (metadata 2.6.0).", true);
             }
             catch (Exception ex) { Log.LogWarning("AutoBanker smoke logger initialization failed safely: " + ex.GetType().Name); }
             EnablePersistence = Config.Bind("Persistence", "EnablePersistence", false, "Persist the AutoBanker transaction and daily-spending ledger under the verified native campaign identity.");
@@ -116,7 +118,11 @@ namespace BetterKingdom.Collectors
             EnableAutomaticPurchases = Config.Bind("AutoBanker", "EnableAutomaticPurchases", false, "Allow serial Banker-funded native shop purchases while reserve, population, persistence, and world-authority checks pass.");
             AutoBankerOnePurchaseTestMode = Config.Bind("AutoBanker", "OnePurchaseTestMode", false, "Optional diagnostic safety mode: permit at most one confirmed native tool purchase per campaign. Disabled by default so serial purchases can satisfy current population deficits.");
             BankReserve = Config.Bind("AutoBanker", "BankReserve", 200, "Minimum native Banker balance to preserve before any automated purchase.");
-            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 100, "Builder population target for automatic Hammer purchases.");
+            WorkerTarget = Config.Bind("AutoBanker", "WorkerTarget", 50, "Builder population target for automatic Hammer purchases.");
+            EnableSpecialistAutoRecruitment = Config.Bind("AutoBanker", "EnableSpecialistAutoRecruitment", true,
+                "Maintain the native culture's Pikemen or Ninja target through its own sided shops and native pickup/promotion flow.");
+            SpecialistTargetPerSide = Config.Bind("AutoBanker", "SpecialistTargetPerSide", 10,
+                "Maintain this many native Pikemen or Ninja on each supported side; existing units and unpicked shop tools count toward the target.");
             AutomationInterval = Config.Bind("AutoBanker", "CheckIntervalSeconds", 0.5f, "Routine AutoBuy check interval in seconds with a minimum of 0.1. A fully confirmed purchase schedules the next evaluation after 0.05 seconds.");
             DetailedAutomationLog = Config.Bind("AutoBanker", "DetailedLog", true, "Write read-only population targets, reserve, bank availability, and spend diagnostics to the BepInEx log.");
             EnableExtendedPlayerBag = Config.Bind("Economy", "EnableExtendedPlayerBag", true, "Keep a high technical Wallet.TotalCapacity so native transactions can complete; coin visuals use their separate fixed scale.");
@@ -134,9 +140,9 @@ namespace BetterKingdom.Collectors
             EnableGreedDiagnostics = Config.Bind("Diagnostics", "EnableGreedDiagnostics", false,
                 "Opt-in read-only event log for native Director.ScheduleWaveToday calls and the currently active portal snapshot; does not alter or generate waves.");
             EnableNativeShopProductRegistry = Config.Bind("NativePerformance", "EnableShopProductRegistry", true,
-                "Track active, unpicked native shop products through AddItem, pickup and enable/disable lifecycle hooks; reconciles a Unity Droppable snapshot every 8 seconds. PayableShop.GetItemCount remains authoritative for native shop capacity. Disable to use the compatibility scan every AutoBanker evaluation.");
+                "Track active, unpicked native shop products through AddItem, pickup and enable/disable lifecycle hooks; reconciles the broad Unity Droppable snapshot every 30 seconds. PayableShop.GetItemCount remains authoritative for native shop capacity. Disable to use the compatibility scan every AutoBanker evaluation.");
             EnableNativeArcherMembershipCache = Config.Bind("NativePerformance", "EnableArcherMembershipCache", true,
-                "Use native Kingdom.AddArcher/RemoveArcher lifecycle events and an 8-second native-list refresh for O(1) arrow-owner membership checks; disable to use Kingdom.Archers.Contains for every impact.");
+                "Use native Kingdom.AddArcher/RemoveArcher lifecycle events and a 30-second native-list repair for O(1) arrow-owner membership checks; disable to use Kingdom.Archers.Contains for every impact.");
             const string isolationDescription = "A/B diagnostic isolation gate. Defaults true to preserve v1.9.48 behavior. Set while the game is closed and restart; native Harmony hooks are never removed during invocation.";
             DiagnosticRunSmartArchers = Config.Bind("Diagnostics", "RunSmartArchers", true, isolationDescription);
             DiagnosticRunSmartWorkersGeo = Config.Bind("Diagnostics", "RunSmartWorkersGeo", true, isolationDescription);
@@ -311,13 +317,13 @@ namespace BetterKingdom.Collectors
                 Log.LogWarning("Player wallet capacity/AutoDeposit runtime remains inactive because its IL2CPP runtime component could not be registered.");
             if (!BetterKingdomRuntimeTypeReady)
                 Log.LogWarning("Persistent runtime driver is unavailable; the opt-in performance profiler's frame sampling and integrated DayClock updates may be inactive.");
-            Log.LogInfo("Better Kingdom 2.5.1-alpha.1 loaded; native shop-product registry=" +
-                (EnableNativeShopProductRegistry.Value ? "enabled (8-second repair scan)" : "disabled (compatibility scan)") +
-                "; native Archer membership cache=" + (EnableNativeArcherMembershipCache.Value ? "enabled (8-second refresh)" : "disabled (native list scan)") +
+            Log.LogInfo("Better Kingdom 2.6.0-alpha.1 loaded; native shop-product registry=" +
+                (EnableNativeShopProductRegistry.Value ? "enabled (30-second repair scan)" : "disabled (compatibility scan)") +
+                "; native Archer membership cache=" + (EnableNativeArcherMembershipCache.Value ? "enabled (30-second repair)" : "disabled (native list scan)") +
                 "; native defensive positions use collider-safe Archer slots and Knight targets; profiler=" +
                 (EnablePerformanceDiagnostics.Value ? "enabled (15-second aggregates)" : "disabled") +
                 "; AutoBanker purchases=" + (EnableAutomaticPurchases.Value && AutoBankerEnabled.Value
-                    ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with round-robin scheduling and serial native payment")
+                    ? (AutoBankerOnePurchaseTestMode.Value ? "enabled in one-purchase test mode" : "enabled with farmer/archer/specialist/builder priority and serial native payment")
                     : "disabled") +
                 "; vanilla shops remain untouched; native wallet technical capacity=" +
                 (EnableExtendedPlayerBag.Value && PlayerBagCapacityRuntimeTypeReady ? PlayerBagCapacityValue.Value.ToString() : "disabled") +
@@ -334,7 +340,7 @@ namespace BetterKingdom.Collectors
                 ", Builder wall=" + EnableBuilderWallBonus.Value + ", Builder repair=" + EnableBuilderRepairSpeed.Value + ").");
             if (SmokeLog != null)
             {
-            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.5.1-alpha.1");
+            SmokeLog.SetSummary("Plugin", "BetterKingdom 2.6.0-alpha.1");
                 SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
                 SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
@@ -360,11 +366,17 @@ namespace BetterKingdom.Collectors
             string purchases = EnableAutomaticPurchases.Value.ToString().ToLowerInvariant();
             string testMode = AutoBankerOnePurchaseTestMode.Value.ToString().ToLowerInvariant();
             string reserve = BankReserve.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string builderTarget = WorkerTarget.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string specialistsEnabled = EnableSpecialistAutoRecruitment.Value.ToString().ToLowerInvariant();
+            string specialistTarget = SpecialistTargetPerSide.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
             bool matches = read &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "Enabled", enabled) == "MATCH" &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "EnableAutomaticPurchases", purchases) == "MATCH" &&
                 AutoBankerSmokeLog.CompareConfigValue(fileValues, "OnePurchaseTestMode", testMode) == "MATCH" &&
-                AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) == "MATCH";
+                AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) == "MATCH" &&
+                AutoBankerSmokeLog.CompareConfigValue(fileValues, "WorkerTarget", builderTarget) == "MATCH" &&
+                AutoBankerSmokeLog.CompareConfigValue(fileValues, "EnableSpecialistAutoRecruitment", specialistsEnabled) == "MATCH" &&
+                AutoBankerSmokeLog.CompareConfigValue(fileValues, "SpecialistTargetPerSide", specialistTarget) == "MATCH";
             string status = !read ? "UNKNOWN" : matches ? "PASS" : "FAIL";
             string details = "config=betterkingdom.collectors.cfg; AutoBanker.Enabled=" + enabled + " (file=" +
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "Enabled", enabled) : "UNKNOWN") +
@@ -374,12 +386,23 @@ namespace BetterKingdom.Collectors
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "OnePurchaseTestMode", testMode) : "UNKNOWN") +
                 "); BankReserve=" + reserve + " (file=" +
                 (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "BankReserve", reserve) : "UNKNOWN") +
+                "); WorkerTarget=" + builderTarget + " (file=" +
+                (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "WorkerTarget", builderTarget) : "UNKNOWN") +
+                "); SpecialistAutoRecruitment=" + specialistsEnabled + " (file=" +
+                (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "EnableSpecialistAutoRecruitment", specialistsEnabled) : "UNKNOWN") +
+                "); SpecialistTargetPerSide=" + specialistTarget + " (file=" +
+                (read ? AutoBankerSmokeLog.CompareConfigValue(fileValues, "SpecialistTargetPerSide", specialistTarget) : "UNKNOWN") +
                 "); " + (read ? "file/effective safety settings compared" : "config read failed: " + error);
             SmokePoint("SMOKE-003", status, details, true);
+            LogSource?.LogInfo("AutoBanker population configuration: WorkerTarget=" + builderTarget +
+                "; EnableSpecialistAutoRecruitment=" + specialistsEnabled +
+                "; SpecialistTargetPerSide=" + specialistTarget + "; BankReserve=" + reserve + ".");
             SmokeLog.SetSummary("AutoBanker", AutoBankerEnabled.Value ? "ENABLED" : "DISABLED");
             SmokeLog.SetSummary("AutomaticPurchases", EnableAutomaticPurchases.Value ? "ENABLED" : "DISABLED");
             SmokeLog.SetSummary("OnePurchaseTestMode", AutoBankerOnePurchaseTestMode.Value ? "TRUE" : "FALSE");
             SmokeLog.SetSummary("BankReserve", BankReserve.Value);
+            SmokeLog.SetSummary("BuilderTarget", WorkerTarget.Value);
+            SmokeLog.SetSummary("SpecialistPopulation", "configured target=" + specialistTarget + "/side; enabled=" + specialistsEnabled + "; native snapshot pending");
             SmokeLog.SetSummary("DailySpendDiagnostics", "UNKNOWN (runtime ledger not loaded)");
         }
 

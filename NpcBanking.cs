@@ -55,7 +55,11 @@ namespace BetterKingdom.Collectors
     /// <summary>Moves only confirmed economic coin surplus from native NPC wallets to the live Banker.</summary>
     internal static class NpcBanking
     {
-        private const float ReconcileIntervalSeconds = 15f;
+        // Wallet.OnEnable, currency updates, disable, promote and demote callbacks enqueue
+        // normal work after the active context is established. The delayed first scene-wide
+        // Wallet scan repairs events that happened during scene activation before that context.
+        private const float ReconcileIntervalSeconds = 30f;
+        private const float InitialReconcileDelaySeconds = 2f;
         private const int WalletsPerFrame = 16;
         private static readonly CurrencyType[] CurrencyTypes = (CurrencyType[])Enum.GetValues(typeof(CurrencyType));
         private static readonly int[] BeforeNonCoinBalances = new int[CurrencyTypes.Length];
@@ -188,7 +192,11 @@ namespace BetterKingdom.Collectors
             _contextKingdomId = kingdomId;
             _contextIsland = island;
             _contextSceneHandle = sceneHandle;
-            _nextReconcile = 0f;
+            // Stagger the broad Wallet repair scan after native scene activation. Lifecycle
+            // events after this reset still queue work immediately; the scan repairs any
+            // event that occurred before the new island/scene context was established.
+            // Product repair is phased later at four seconds.
+            _nextReconcile = Time.unscaledTime + InitialReconcileDelaySeconds;
             BankBalanceResolver.Reset();
         }
 

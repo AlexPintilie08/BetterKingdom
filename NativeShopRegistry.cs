@@ -13,7 +13,8 @@ namespace BetterKingdom.Collectors
     /// </summary>
     internal static class NativeShopRegistry
     {
-        private const float ReconcileSeconds = 8f;
+        // Shop Awake/OnDestroy callbacks are authoritative between these repair scans.
+        private const float ReconcileSeconds = 30f;
         private static readonly List<PayableShop> Shops = new List<PayableShop>(16);
         private static readonly HashSet<int> ShopIds = new HashSet<int>();
         private static readonly Dictionary<int, ShopComponents> ComponentsByShop = new Dictionary<int, ShopComponents>(16);

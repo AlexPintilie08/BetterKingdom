@@ -32,6 +32,7 @@ namespace BetterKingdom.Collectors
         private static readonly int[] DayClockScales = new int[3];
         private static readonly int[] DayClockWidths = new int[3];
         private static readonly int[] DayClockAlignments = new int[3];
+        private static readonly List<PixelLine> PixelLineLayouts = new List<PixelLine>(32);
         private static Rect _dayClockBlockDestination;
         private static float _preparedOpacity = 0.9f;
         private static readonly HashSet<string> ReportedFailures = new HashSet<string>(StringComparer.Ordinal);
@@ -301,20 +302,28 @@ namespace BetterKingdom.Collectors
             texture = previous;
             try
             {
-                string[] sourceLines = (text ?? string.Empty).Replace("\r", string.Empty).Split('\n');
-                var lines = new List<PixelLine>();
+                string source = text ?? string.Empty;
+                List<PixelLine> lines = PixelLineLayouts;
+                lines.Clear();
+                int maxCharacters = Math.Max(1, Math.Max(1, maximumWidth) /
+                    ((HudLayoutRules.GlyphWidth + HudLayoutRules.GlyphSpacing) * Math.Max(1, scale)));
                 int width = 1;
                 int height = 0;
-                for (int i = 0; i < sourceLines.Length; i++)
+                int lineStart = 0;
+                for (int i = 0; i <= source.Length; i++)
                 {
-                    string[] wrapped = HudLayoutRules.WrapLines(sourceLines[i], Math.Max(1, maximumWidth), scale);
-                    for (int w = 0; w < wrapped.Length; w++)
-                    {
-                        lines.Add(new PixelLine(wrapped[w], scale));
-                        width = Math.Max(width, HudLayoutRules.MeasureWidth(wrapped[w], scale));
-                        if (height > 0) height += HudLayoutRules.LineSpacing * scale;
-                        height += HudLayoutRules.GlyphHeight * scale;
-                    }
+                    if (i < source.Length && source[i] != '\n') continue;
+                    int lineEnd = i;
+                    while (lineEnd > lineStart && source[lineEnd - 1] == '\r') lineEnd--;
+                    AppendWrappedLine(source, lineStart, lineEnd, maxCharacters, scale, lines);
+                    lineStart = i + 1;
+                }
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    PixelLine line = lines[i];
+                    width = Math.Max(width, HudLayoutRules.MeasureWidth(line.Length, line.Scale));
+                    if (height > 0) height += HudLayoutRules.LineSpacing * scale;
+                    height += HudLayoutRules.GlyphHeight * scale;
                 }
                 height = Math.Max(1, height);
                 int pixelCount = checked(width * height);
@@ -326,10 +335,9 @@ namespace BetterKingdom.Collectors
                 for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
                 {
                     PixelLine layout = lines[lineIndex];
-                    string line = layout.Text;
-                    for (int charIndex = 0; charIndex < line.Length; charIndex++)
+                    for (int charIndex = 0; charIndex < layout.Length; charIndex++)
                     {
-                        char value = line[charIndex];
+                        char value = layout.Source[layout.Start + charIndex];
                         if (!HudLayoutRules.TryGetGlyph(value, out string[] glyph) &&
                             !HudLayoutRules.TryGetGlyph('?', out glyph)) continue;
                         int originX = charIndex * (HudLayoutRules.GlyphWidth + HudLayoutRules.GlyphSpacing) * layout.Scale;
@@ -379,6 +387,46 @@ namespace BetterKingdom.Collectors
                 ReportFailure(owner, "pixel font texture creation skipped", ex);
                 return false;
             }
+        }
+
+        private static void AppendWrappedLine(string source, int start, int end, int maxCharacters,
+            int scale, List<PixelLine> destination)
+        {
+            if (end - start <= maxCharacters)
+            {
+                destination.Add(new PixelLine(source, start, end - start, scale));
+                return;
+            }
+
+            int cursor = start;
+            bool added = false;
+            while (cursor < end)
+            {
+                while (cursor < end && source[cursor] == ' ') cursor++;
+                if (cursor >= end) break;
+
+                int candidateEnd = Math.Min(end, cursor + maxCharacters);
+                if (candidateEnd < end)
+                {
+                    int breakAt = -1;
+                    for (int i = candidateEnd - 1; i > cursor; i--)
+                    {
+                        if (source[i] != ' ') continue;
+                        breakAt = i;
+                        break;
+                    }
+                    if (breakAt > cursor) candidateEnd = breakAt;
+                }
+
+                int visibleEnd = candidateEnd;
+                while (visibleEnd > cursor && source[visibleEnd - 1] == ' ') visibleEnd--;
+                destination.Add(new PixelLine(source, cursor, visibleEnd - cursor, scale));
+                added = true;
+                cursor = candidateEnd;
+            }
+
+            // Match the native line-height behavior for a long line containing only spaces.
+            if (!added) destination.Add(new PixelLine(source, end, 0, scale));
         }
 
         private static void DrawTexture(Rect destination, Texture2D texture, Color tint)
@@ -438,9 +486,12 @@ namespace BetterKingdom.Collectors
 
         private readonly struct PixelLine
         {
-            internal readonly string Text;
+            internal readonly string Source;
+            internal readonly int Start;
+            internal readonly int Length;
             internal readonly int Scale;
-            internal PixelLine(string text, int scale) { Text = text; Scale = scale; }
+            internal PixelLine(string source, int start, int length, int scale)
+            { Source = source; Start = start; Length = length; Scale = scale; }
         }
 
         private static void DestroyTexture(Texture2D texture)

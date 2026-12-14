@@ -8,7 +8,11 @@ namespace BetterKingdom.Collectors
     internal sealed class AutoBankerSmokeLog
     {
         internal const int DefaultMaxBytes = 8 * 1024 * 1024;
-        private const float DiagnosticSampleInterval = 1f;
+        // AutoBanker evaluates every 0.5 seconds, but its full diagnostic summary is
+        // maintenance data. Sampling it at the transaction cadence caused a large
+        // synchronous file write roughly once per second on the Unity main thread.
+        private const float DiagnosticSampleInterval = 15f;
+        private const double RoutineFlushIntervalSeconds = 15d;
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
         private static readonly int NewLineSize = Utf8.GetByteCount(Environment.NewLine);
         private static readonly string[] EvaluationPoints =
@@ -23,8 +27,8 @@ namespace BetterKingdom.Collectors
             "Plugin", "AutoBanker", "AutomaticPurchases", "OnePurchaseTestMode", "Scene", "Island", "GameDay",
             "WorldReady", "GameTime", "PersistenceReady", "SinglePlayer", "WorldAuthority", "Bank", "BankSource",
             "BankReserve", "DailySpendDiagnostics", "SpendableCoins", "PlayerWallet", "Peasants", "Farmers",
-            "Builders", "Archers", "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase",
-            "PopulationTarget", "BakeryRecruitment", "RecruitmentStatus", "RecruitmentGate",
+            "Builders", "BuilderTarget", "Archers", "FarmPlots", "UnclaimedTools", "NextPurchase", "ShopFound", "CanPurchase",
+            "PopulationTarget", "SpecialistPopulation", "BakeryRecruitment", "RecruitmentStatus", "RecruitmentGate",
             "BlockingReason", "LastTransaction"
         };
 
@@ -71,6 +75,7 @@ namespace BetterKingdom.Collectors
             _summary["Peasants"] = "UNKNOWN";
             _summary["Farmers"] = "UNKNOWN";
             _summary["Builders"] = "UNKNOWN";
+            _summary["BuilderTarget"] = "UNKNOWN";
             _summary["Archers"] = "UNKNOWN";
             _summary["FarmPlots"] = "UNKNOWN";
             _summary["UnclaimedTools"] = "UNKNOWN";
@@ -78,6 +83,7 @@ namespace BetterKingdom.Collectors
             _summary["ShopFound"] = "UNKNOWN";
             _summary["CanPurchase"] = "UNKNOWN";
             _summary["PopulationTarget"] = "UNKNOWN";
+            _summary["SpecialistPopulation"] = "UNKNOWN";
             _summary["BakeryRecruitment"] = "UNKNOWN";
             _summary["RecruitmentStatus"] = "UNKNOWN";
             _summary["RecruitmentGate"] = "UNKNOWN";
@@ -188,7 +194,9 @@ namespace BetterKingdom.Collectors
                 string tx = string.IsNullOrEmpty(transactionId) ? string.Empty : " TX=" + transactionId;
                 AppendLocked(Format("[WARN]", "[AUTOBANKER][BLOCKED]" + tx + " Reason: " + Clean(reasonCode) + "; " + Clean(detail)));
                 _summary["BlockingReason"] = Clean(reasonCode + (string.IsNullOrEmpty(detail) ? string.Empty : ": " + detail));
-                FlushCore();
+                // This is a state diagnostic, not the transaction ledger. Let the
+                // bounded routine flush persist it; financial reservations are written
+                // synchronously by AutoBankerPersistence before native Pay is called.
             }
         }
 
@@ -211,7 +219,6 @@ namespace BetterKingdom.Collectors
                     AppendLocked(Format("[INFO]", key + ": " + value));
                 }
                 AppendLocked(Format("[INFO]", "============================================"));
-                FlushCore();
             }
         }
 
@@ -234,7 +241,7 @@ namespace BetterKingdom.Collectors
         {
             lock (_sync)
             {
-                if (_disabled || _buffer.Length == 0 || (DateTime.UtcNow - _lastFlushUtc).TotalSeconds < 5d) return;
+                if (_disabled || _buffer.Length == 0 || (DateTime.UtcNow - _lastFlushUtc).TotalSeconds < RoutineFlushIntervalSeconds) return;
                 FlushCore();
             }
         }

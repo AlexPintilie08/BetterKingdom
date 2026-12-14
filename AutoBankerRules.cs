@@ -8,7 +8,11 @@ namespace BetterKingdom.Collectors
         Farmer,
         Worker,
         Archer,
-        Bakery
+        Bakery,
+        PikeLeft,
+        PikeRight,
+        NinjaLeft,
+        NinjaRight
     }
 
     internal struct AutoBankerPurchasePlan
@@ -22,6 +26,44 @@ namespace BetterKingdom.Collectors
 
     internal static class AutoBankerRules
     {
+        internal static AutoBankerPurchasePlan SelectNextPriority(
+            int farmerDeficit, int workerDeficit, int archerDeficit, int unreservedPeasants,
+            int bakeryDeficit, int unavailableShopMask = 0)
+        {
+            return SelectNextPriority(farmerDeficit, workerDeficit, archerDeficit, unreservedPeasants,
+                bakeryDeficit, 0, 0, 0, 0, unavailableShopMask);
+        }
+
+        internal static AutoBankerPurchasePlan SelectNextPriority(
+            int farmerDeficit, int workerDeficit, int archerDeficit, int unreservedPeasants,
+            int bakeryDeficit, int pikeLeftDeficit, int pikeRightDeficit,
+            int ninjaLeftDeficit, int ninjaRightDeficit, int unavailableShopMask = 0)
+        {
+            // Re-evaluate the highest-priority live demand on every pass. A missing, full,
+            // busy, or unaffordable shop is masked by the caller so lower-priority work can proceed.
+            for (int i = 0; i < 8; i++)
+            {
+                AutoBankerPurchaseKind kind = i == 0 ? AutoBankerPurchaseKind.Farmer :
+                    i == 1 ? AutoBankerPurchaseKind.Archer :
+                    i == 2 ? AutoBankerPurchaseKind.PikeLeft :
+                    i == 3 ? AutoBankerPurchaseKind.PikeRight :
+                    i == 4 ? AutoBankerPurchaseKind.NinjaLeft :
+                    i == 5 ? AutoBankerPurchaseKind.NinjaRight :
+                    i == 6 ? AutoBankerPurchaseKind.Worker : AutoBankerPurchaseKind.Bakery;
+                if (IsShopUnavailable(unavailableShopMask, kind)) continue;
+                int deficit = kind == AutoBankerPurchaseKind.Farmer ? farmerDeficit :
+                    kind == AutoBankerPurchaseKind.Archer ? archerDeficit :
+                    kind == AutoBankerPurchaseKind.PikeLeft ? pikeLeftDeficit :
+                    kind == AutoBankerPurchaseKind.PikeRight ? pikeRightDeficit :
+                    kind == AutoBankerPurchaseKind.NinjaLeft ? ninjaLeftDeficit :
+                    kind == AutoBankerPurchaseKind.NinjaRight ? ninjaRightDeficit :
+                    kind == AutoBankerPurchaseKind.Bakery ? bakeryDeficit : workerDeficit;
+                if (kind != AutoBankerPurchaseKind.Bakery && unreservedPeasants <= 0) continue;
+                if (deficit > 0) return new AutoBankerPurchasePlan(kind, deficit);
+            }
+            return default(AutoBankerPurchasePlan);
+        }
+
         internal static int Deficit(int target, int existingNpcs, int outstandingTools)
         {
             if (target <= 0) return 0;
@@ -90,6 +132,15 @@ namespace BetterKingdom.Collectors
         {
             long total = (long)Math.Max(0, first) + Math.Max(0, second) +
                 Math.Max(0, third) + Math.Max(0, fourth);
+            return total > int.MaxValue ? int.MaxValue : (int)total;
+        }
+
+        internal static int TotalDeficit(int first, int second, int third, int fourth,
+            int fifth, int sixth, int seventh, int eighth)
+        {
+            long total = (long)Math.Max(0, first) + Math.Max(0, second) +
+                Math.Max(0, third) + Math.Max(0, fourth) + Math.Max(0, fifth) +
+                Math.Max(0, sixth) + Math.Max(0, seventh) + Math.Max(0, eighth);
             return total > int.MaxValue ? int.MaxValue : (int)total;
         }
 

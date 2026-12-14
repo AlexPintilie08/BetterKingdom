@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using BepInEx.Configuration;
+using Unity.Profiling;
+using Unity.Profiling.LowLevel;
+using Unity.Profiling.LowLevel.Unsafe;
 using UnityEngine;
 
 namespace BetterKingdom.Collectors
@@ -41,6 +45,8 @@ namespace BetterKingdom.Collectors
         private const int SubsystemSampleCapacity = 512;
         private const int MaximumScopeDepth = 64;
         private const int SpikeBandCount = 4;
+        private const int NativeMarkerRecorderCapacity = 64;
+        private const int MaximumNativeMarkerRecorders = 12;
         private static readonly int SubsystemCount = (int)PerformanceSubsystem.Count;
         private static readonly long[] Calls = new long[(int)PerformanceSubsystem.Count];
         private static readonly long[] TotalTicks = new long[(int)PerformanceSubsystem.Count];
@@ -118,7 +124,18 @@ namespace BetterKingdom.Collectors
         private static bool _allocationCounterAvailable;
         private static bool _active;
         private static bool _startFailed;
+        private static readonly List<NativeMarkerSample> NativeMarkerSamples = new List<NativeMarkerSample>(MaximumNativeMarkerRecorders);
+        private static readonly List<ProfilerRecorderHandle> NativeMarkerHandles = new List<ProfilerRecorderHandle>(256);
+        private static readonly long[] NativeMarkerSortBuffer = new long[NativeMarkerRecorderCapacity];
         [ThreadStatic] private static ScopeStack _scopeStack;
+
+        private sealed class NativeMarkerSample
+        {
+            internal ProfilerRecorder Recorder;
+            internal string Category;
+            internal string Name;
+            internal ProfilerMarkerDataUnit Unit;
+        }
 
         internal sealed class ScopeStack
         {
@@ -471,6 +488,7 @@ namespace BetterKingdom.Collectors
                 ClearMetrics();
                 _allocationCounterAvailable = TryGetAllocatedBytes(out _allocatedAtLastReport);
                 _active = true;
+                StartNativeMarkerRecorders();
                 return true;
             }
             catch (Exception ex)
@@ -488,6 +506,7 @@ namespace BetterKingdom.Collectors
         {
             _active = false;
             _startFailed = false;
+            DisposeNativeMarkerRecorders();
             _frameSamples = null;
             _frameSortBuffer = null;
             _durationSortBuffer = null;
@@ -632,6 +651,7 @@ namespace BetterKingdom.Collectors
                 AppendSessionContext(line);
                 line.Append("; FastTime=").Append(FastTimeController.MultiplierLabel)
                     .Append("; Unity timeScale=").Append(Time.timeScale.ToString("F2", CultureInfo.InvariantCulture));
+                AppendNativeMarkerSummary(line);
 
                 line.Append("; spikes >33/50/100/250ms=")
                     .Append(_spikeCounts[0].ToString(CultureInfo.InvariantCulture)).Append('/')
@@ -687,6 +707,128 @@ namespace BetterKingdom.Collectors
             }
             catch (Exception ex)
             { Plugin.LogSource?.LogWarning("Performance diagnostic sample was skipped: " + ex.GetType().Name); }
+        }
+
+        private static void StartNativeMarkerRecorders()
+        {
+            DisposeNativeMarkerRecorders();
+            try
+            {
+                NativeMarkerHandles.Clear();
+                ProfilerRecorderHandle.GetAvailable(NativeMarkerHandles);
+                // Discover markers from this running Unity player. We select only numeric
+                // time, byte, or count samples in engine categories relevant to the stutter
+                // investigation; no version-specific marker names are assumed.
+                for (int i = 0; i < NativeMarkerHandles.Count && NativeMarkerSamples.Count < MaximumNativeMarkerRecorders; i++)
+                {
+                    ProfilerRecorderHandle handle = NativeMarkerHandles[i];
+                    if (!handle.Valid) continue;
+                    ProfilerRecorderDescription description = ProfilerRecorderHandle.GetDescription(handle);
+                    string category = description.Category.Name ?? string.Empty;
+                    if (!IsRelevantNativeProfilerCategory(category) || !IsNumericProfilerType(description.DataType) ||
+                        (description.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds &&
+                         description.UnitType != ProfilerMarkerDataUnit.Bytes &&
+                         description.UnitType != ProfilerMarkerDataUnit.Count)) continue;
+
+                    ProfilerRecorder recorder = new ProfilerRecorder(handle,
+                        NativeMarkerRecorderCapacity, ProfilerRecorderOptions.Default);
+                    if (!recorder.Valid)
+                    {
+                        recorder.Dispose();
+                        continue;
+                    }
+                    NativeMarkerSamples.Add(new NativeMarkerSample
+                    {
+                        Recorder = recorder,
+                        Category = category,
+                        Name = description.Name ?? "(unnamed)",
+                        Unit = description.UnitType
+                    });
+                }
+                if (NativeMarkerSamples.Count == 0)
+                    Plugin.LogSource?.LogInfo("Optional Unity profiler found no compatible native markers in relevant engine categories; managed frame and subsystem sampling remains active.");
+                else
+                    Plugin.LogSource?.LogInfo("Optional Unity profiler dynamically enabled " + NativeMarkerSamples.Count.ToString(CultureInfo.InvariantCulture) +
+                        " available native marker recorders; names and categories are emitted in each aggregate.");
+            }
+            catch (Exception ex)
+            {
+                DisposeNativeMarkerRecorders();
+                Plugin.LogSource?.LogWarning("Optional Unity ProfilerRecorder marker discovery was unavailable: " + ex.GetType().Name + ": " + ex.Message +
+                    "; managed frame and subsystem sampling remains active.");
+            }
+        }
+
+        private static bool IsRelevantNativeProfilerCategory(string category)
+        {
+            return string.Equals(category, "Scripts", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Physics", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Physics 2D", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Physics2D", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Memory", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Loading", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "File I/O", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Render", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category, "Internal", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsNumericProfilerType(ProfilerMarkerDataType type)
+        {
+            return type == ProfilerMarkerDataType.Int32 || type == ProfilerMarkerDataType.UInt32 ||
+                type == ProfilerMarkerDataType.Int64 || type == ProfilerMarkerDataType.UInt64 ||
+                type == ProfilerMarkerDataType.Float || type == ProfilerMarkerDataType.Double;
+        }
+
+        private static void AppendNativeMarkerSummary(StringBuilder line)
+        {
+            line.Append("; dynamically discovered native markers=");
+            if (NativeMarkerSamples.Count == 0)
+            {
+                line.Append("none");
+                return;
+            }
+            for (int markerIndex = 0; markerIndex < NativeMarkerSamples.Count; markerIndex++)
+            {
+                NativeMarkerSample marker = NativeMarkerSamples[markerIndex];
+                if (markerIndex > 0) line.Append('|');
+                line.Append(marker.Category).Append('/').Append(marker.Name).Append('[').Append(marker.Unit).Append("]=");
+                int count;
+                try { count = Math.Min(marker.Recorder.Count, NativeMarkerRecorderCapacity); }
+                catch { count = 0; }
+                if (count <= 0)
+                {
+                    line.Append("no-samples");
+                    continue;
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    try { NativeMarkerSortBuffer[i] = marker.Recorder.GetSample(i).Value; }
+                    catch { NativeMarkerSortBuffer[i] = 0L; }
+                }
+                Array.Sort(NativeMarkerSortBuffer, 0, count);
+                long p95 = NativeMarkerSortBuffer[Math.Max(0, (int)Math.Ceiling(count * 0.95d) - 1)];
+                long last;
+                try { last = marker.Recorder.LastValue; }
+                catch { last = 0L; }
+                if (marker.Unit == ProfilerMarkerDataUnit.TimeNanoseconds)
+                    line.Append("p95ms=").Append((p95 / 1000000d).ToString("F3", CultureInfo.InvariantCulture))
+                        .Append(",lastms=").Append((last / 1000000d).ToString("F3", CultureInfo.InvariantCulture));
+                else
+                    line.Append("p95=").Append(p95.ToString(CultureInfo.InvariantCulture))
+                        .Append(",last=").Append(last.ToString(CultureInfo.InvariantCulture));
+                line.Append(",samples=").Append(count.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static void DisposeNativeMarkerRecorders()
+        {
+            for (int i = 0; i < NativeMarkerSamples.Count; i++)
+            {
+                try { NativeMarkerSamples[i].Recorder.Dispose(); }
+                catch { }
+            }
+            NativeMarkerSamples.Clear();
+            NativeMarkerHandles.Clear();
         }
 
         private static void AppendSessionContext(StringBuilder line)

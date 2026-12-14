@@ -133,6 +133,13 @@ namespace BetterKingdom.Collectors
             internal float WallInteriorEdge;
         }
 
+        // This diagnostic is sampled at a low fixed cadence. Reuse its two accumulators
+        // instead of allocating two objects every time the periodic army report runs.
+        private static readonly ArmySideDiagnostics[] ArmySideSummary =
+        {
+            new ArmySideDiagnostics(), new ArmySideDiagnostics()
+        };
+
         private struct SideEvents
         {
             internal int GoalIntercepted;
@@ -258,6 +265,9 @@ namespace BetterKingdom.Collectors
         private const int FormationWorkPerTick = 20;
         private const float NativeGuardSampleInterval = 0.5f;
         private const float NativeGuardSummaryInterval = 30f;
+        private const float ArcherSideBalanceCheckSeconds = 2f;
+        private const float ArcherSideBalanceCooldownSeconds = 15f;
+        private const float KnightSideBalanceCooldownSeconds = 20f;
         private const int NativeGuardSampleBatch = 32;
         private const float SharedWallBoundsRefreshInterval = 1f;
         private static int _kingdomId;
@@ -309,6 +319,10 @@ namespace BetterKingdom.Collectors
         private static float _nextNativeDepthRedistributionAt;
         private static float _nextNativeDepthSampleAt;
         private static float _nextNativeDepthSummaryAt;
+        private static float _nextArcherSideBalanceCheckAt;
+        private static float _nextArcherSideBalanceAt;
+        private static float _nextKnightSideBalanceCheckAt;
+        private static float _nextKnightSideBalanceAt;
         private static int _nativeDepthSampleCursor;
         private static readonly int[] _nativeGuardRejects = new int[(int)NativeGuardReject.Count];
         private static int _nativeKnightGoToWallState = int.MinValue;
@@ -1276,6 +1290,10 @@ namespace BetterKingdom.Collectors
             _nextNativeDepthSampleAt = 0f;
             _nextNativeDepthRedistributionAt = 0f;
             _nextNativeDepthSummaryAt = 0f;
+            _nextArcherSideBalanceCheckAt = 0f;
+            _nextArcherSideBalanceAt = 0f;
+            _nextKnightSideBalanceCheckAt = 0f;
+            _nextKnightSideBalanceAt = 0f;
             _nativeDepthRedistributionPending = requestDistribution;
             ResetNativeGuardDiagnosticWindow();
         }
@@ -1286,7 +1304,8 @@ namespace BetterKingdom.Collectors
                 !Plugin.EnableIndependentArcherWallCorrection.Value) return;
             float now = Time.unscaledTime;
             if (now < _nextNativeDepthSampleAt &&
-                (!_nativeDepthRedistributionPending || now < _nextNativeDepthRedistributionAt)) return;
+                (!_nativeDepthRedistributionPending || now < _nextNativeDepthRedistributionAt) &&
+                now < _nextArcherSideBalanceCheckAt) return;
 
             try
             {
@@ -1318,6 +1337,8 @@ namespace BetterKingdom.Collectors
                         try
                         {
                             kingdom.DistributeFreeArchers();
+                            _nextArcherSideBalanceAt = Math.Max(_nextArcherSideBalanceAt, now + 5f);
+                            ArcherPopulationResolver.Invalidate();
                             _nativeDepthRedistributions++;
                         }
                         catch
@@ -1331,6 +1352,9 @@ namespace BetterKingdom.Collectors
                             }
                         }
                     }
+
+                    TryBalanceFreeArcherSides(kingdom, now);
+                    TryBalanceKnightSides(kingdom, now);
 
                     if (now < _nextNativeDepthSampleAt) return;
                     _nextNativeDepthSampleAt = now + NativeGuardSampleInterval;
@@ -1352,6 +1376,117 @@ namespace BetterKingdom.Collectors
                     Plugin.LogSource?.LogWarning("SmartArchers native guard-depth monitor skipped after " + ex.GetType().Name + ".");
                 }
             }
+        }
+
+        private static void TryBalanceFreeArcherSides(Kingdom kingdom, float now)
+        {
+            if (now < _nextArcherSideBalanceCheckAt) return;
+            _nextArcherSideBalanceCheckAt = now + ArcherSideBalanceCheckSeconds;
+            if (kingdom == null || !kingdom.isSafe ||
+                GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition") ||
+                now < _nextArcherSideBalanceAt || !HasActivePortalOnBothSides(kingdom)) return;
+            if (!ArcherPopulationResolver.TryRead(kingdom, out ArcherPopulationSnapshot snapshot, out _) ||
+                snapshot.Unresolved != 0 || snapshot.AvailableGuardLeft + snapshot.AvailableGuardRight < 8) return;
+
+            int difference = Math.Abs(snapshot.AvailableGuardLeft - snapshot.AvailableGuardRight);
+            int distributable = snapshot.AvailableGuardLeft + snapshot.AvailableGuardRight;
+            int imbalanceThreshold = Math.Max(4, distributable / 5);
+            if (difference <= imbalanceThreshold) return;
+
+            _nextArcherSideBalanceAt = now + ArcherSideBalanceCooldownSeconds;
+            try
+            {
+                // Ask the native distributor to rebalance only in a safe, non-combat state
+                // and only while both normal portal sides remain active. Side assignment,
+                // movement and AI stay owned by the game.
+                kingdom.DistributeFreeArchers();
+                ArcherPopulationResolver.Invalidate();
+                _nativeDepthRedistributions++;
+                Plugin.LogSource?.LogInfo("SmartArchers requested native side rebalance while the kingdom was safe: " +
+                    "native-available independent assignment Left=" + snapshot.AvailableGuardLeft + ", Right=" + snapshot.AvailableGuardRight +
+                    "; both regular portal sides are active; cooldown=" + ArcherSideBalanceCooldownSeconds + "s.");
+            }
+            catch (Exception ex)
+            {
+                if (!_failureLogged)
+                {
+                    _failureLogged = true;
+                    Plugin.LogSource?.LogWarning("SmartArchers native side rebalance was skipped after " + ex.GetType().Name + ": " + ex.Message + ".");
+                }
+            }
+        }
+
+        private static void TryBalanceKnightSides(Kingdom kingdom, float now)
+        {
+            if (now < _nextKnightSideBalanceCheckAt) return;
+            _nextKnightSideBalanceCheckAt = now + ArcherSideBalanceCheckSeconds;
+            if (kingdom == null || !kingdom.isSafe ||
+                GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition") ||
+                now < _nextKnightSideBalanceAt || !HasActivePortalOnBothSides(kingdom)) return;
+
+            try
+            {
+                var knights = kingdom.Knights;
+                if (knights == null || knights.Count < 2) return;
+                int left = 0, right = 0, observed = 0;
+                foreach (Knight knight in knights)
+                {
+                    if (knight == null || knight.gameObject == null || !knight.isActiveAndEnabled ||
+                        !knight.gameObject.activeInHierarchy) return;
+                    observed++;
+
+                    // The native distributor changes every Knight's side in one pass. Wait
+                    // until all members are idle and uncommitted so an attack, retreat,
+                    // embarkation, target pursuit, or player formation cannot be redirected.
+                    if (!GameAccess.Invoke<bool>(knight, "IsStationary") || knight.isCharging || knight.isRetreating ||
+                        GameAccess.Read<bool>(knight, "_beingControlled") || knight.summonedToBoat ||
+                        GameAccess.Read<Embarkee>(knight, "_embarkee") != null ||
+                        GameAccess.Read<Formation>(knight, "_currentFormation") != null ||
+                        GameAccess.Read<Damageable>(knight, "_enemy") != null ||
+                        GameAccess.Read<DroppableCurrency>(knight, "_targetCoin") != null ||
+                        GameAccess.Read<Droppable>(knight, "_targetArmor") != null) return;
+
+                    if (knight.side == Side.Left) left++;
+                    else if (knight.side == Side.Right) right++;
+                    else return;
+                }
+                if (observed != knights.Count || Math.Abs(left - right) <= 1) return;
+
+                _nextKnightSideBalanceAt = now + KnightSideBalanceCooldownSeconds;
+                kingdom.DistributeKnightsAcrossSides();
+                ArcherPopulationResolver.Invalidate();
+                Plugin.LogSource?.LogInfo("SmartArchers requested native Knight side rebalance while the kingdom was safe and all Knights were uncommitted: " +
+                    "before Left=" + left + ", Right=" + right + "; escorts remain linked through native Knight references; cooldown=" + KnightSideBalanceCooldownSeconds + "s.");
+            }
+            catch (Exception ex)
+            {
+                if (!_failureLogged)
+                {
+                    _failureLogged = true;
+                    Plugin.LogSource?.LogWarning("SmartArchers native Knight side rebalance was skipped after " + ex.GetType().Name + ": " + ex.Message + ".");
+                }
+            }
+        }
+
+        private static bool HasActivePortalOnBothSides(Kingdom kingdom)
+        {
+            try
+            {
+                var portals = kingdom.AllPortals;
+                if (portals == null) return false;
+                float center = kingdom.CampfireWorldPosition;
+                bool left = false, right = false;
+                foreach (Portal portal in portals)
+                {
+                    if (portal == null || portal.gameObject == null || !portal.gameObject.activeInHierarchy ||
+                        portal.type == Portal.Type.Cliff) continue;
+                    if (portal.transform.position.x < center) left = true;
+                    else right = true;
+                    if (left && right) return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void SampleNativeGuardAssignments(Kingdom kingdom, int island)
@@ -1458,7 +1593,9 @@ namespace BetterKingdom.Collectors
         private static void LogArmyDefenseDiagnostics(Kingdom kingdom)
         {
             if (kingdom == null || Plugin.LogSource == null) return;
-            ArmySideDiagnostics[] sides = { new ArmySideDiagnostics(), new ArmySideDiagnostics() };
+            ArmySideDiagnostics[] sides = ArmySideSummary;
+            ResetArmySideDiagnostics(sides[0]);
+            ResetArmySideDiagnostics(sides[1]);
             bool overridden = GameAccess.Read<bool>(kingdom, "_hasOverrideGuardPosition");
 
             try
@@ -1522,6 +1659,24 @@ namespace BetterKingdom.Collectors
             {
                 Plugin.LogSource.LogWarning("Army defense diagnostics skipped after " + ex.GetType().Name + ".");
             }
+        }
+
+        private static void ResetArmySideDiagnostics(ArmySideDiagnostics summary)
+        {
+            summary.IndependentArchers = 0;
+            summary.Knights = 0;
+            summary.Escorts = 0;
+            summary.OutsideArchers = 0;
+            summary.OutsideKnights = 0;
+            summary.OutsideEscorts = 0;
+            summary.UnsafeGoals = 0;
+            summary.NoIntactWall = 0;
+            summary.ColliderUnavailable = 0;
+            summary.NativeOtherState = 0;
+            summary.HasSafeBoundary = false;
+            summary.SafeBoundary = 0f;
+            summary.HasWallEdge = false;
+            summary.WallInteriorEdge = 0f;
         }
 
         private enum DefenderDiagnosticKind : byte
@@ -2965,7 +3120,10 @@ namespace BetterKingdom.Collectors
         [HarmonyFinalizer]
         private static Exception Finalizer(Archer __instance,
             IndependentArcherWallCorrection.NativeGuardPatchState __state, Exception __exception)
-        { return IndependentArcherWallCorrection.CompleteNativeGuardDepthAssignment(__instance, __state, __exception); }
+        {
+            ArcherPopulationResolver.Invalidate();
+            return IndependentArcherWallCorrection.CompleteNativeGuardDepthAssignment(__instance, __state, __exception);
+        }
     }
 
     // Legacy movement interception is intentionally disabled. Native SetGuardSide owns depth.

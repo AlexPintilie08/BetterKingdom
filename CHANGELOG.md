@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.6.0-alpha.1 — 2026-12-14
+
+### Performance and economy
+
+- Shared specialist counts with the existing island-local `Kingdom.characters` population snapshot, eliminating a second full character-registry traversal from AutoBuy and the HUD.
+- Kept Unity native time/bytes/count profiler sampling dynamic and opt-in: the profiler enumerates actual handles at runtime and records at most 12 available numeric markers from relevant engine categories. No hardcoded marker name is used; this path was not enabled in the closed game.
+- Preserved event-driven O(1) shop product and Archer owner paths with their 30-second bounded repair scans; phased initial product repair to avoid stacking it with shop discovery.
+- Reduced routine AutoBanker summary sampling and file flush cadence to 15 seconds. Durable financial reservations and transaction errors remain synchronous/immediate.
+- Removed HUD economy-only triggers from the body text snapshot and replaced temporary wrapped-line/width allocations with reusable range layouts and fixed-argument width checks.
+
+### Population, army and HUD
+
+- Reduced default Builder target from 100 to 50. Excess Builders are never despawned or demoted; outstanding Hammers continue to count against target demand.
+- AutoBuy now prioritizes Farmers → Archers → side-specific Pikemen/Ninja → Builders, skips unavailable shops per pass, and retains serial native payments. Bakery recruitment fills population demand after tool demand.
+- Added default-enabled automatic recruitment targets for 10 supported Pikemen/Ninja per side, counting unclaimed sided tools and using native promotion and side assignment.
+- Restricted native Knight side rebalance to safe, all-stationary/uncommitted armies with both regular portal sides; independent Archers use native redistribution only after a stable, meaningful side imbalance in a safe context.
+- HUD now retains confirmed Cliff side after portal destruction, labels Pike/Ninja culture separately, aligns side counts, separates fast currency sampling from population statistics, and debounces normal AutoBuy activity.
+
+### Evidence and limits
+
+- Historical Unity logs show four unused-asset unload stalls between 26.70 and 38.14 ms; most time is in Unity `MarkObjects`. This confirms those specific Unity main-thread stalls, not the cause of all user-reported stutter. No CPU/GC/FPS improvement is claimed.
+- No game launch, automated test, harness, smoke run, save modification or asset modification was performed. Army behavior, HUD placement, AutoBuy and specialist population remain for manual gameplay validation.
+- BepInEx metadata version is `2.6.0`; distribution label is `2.6.0-alpha.1`.
+
+## 2.5.1-alpha.1 follow-up — 2026-12-14
+
+### Performance maintenance
+
+- AutoBanker summaries now sample every 15 seconds rather than every second. Routine diagnostics are buffered with a 15-second flush interval; critical failures and purchase-ledger writes remain synchronous.
+- Repair scans for native Droppable products, shop references, Archer membership and NPC Wallets now run every 30 seconds. Existing lifecycle and currency hooks continue to update normal state immediately.
+- Wall-health informational logs are rate-limited to 30 seconds. Army defense reports reuse their per-side accumulators.
+- Static IL inspection confirmed the native Scanner uses Physics2D overlap queries with a reusable results array. TargetCacher list traversal was retained because a moving-target index could change native ordering and filtering.
+- No live performance metrics or game validation were available; no FPS/P95/P99/CPU/GPU gain is claimed.
+
 ## 2.5.1-alpha.1 — 2026-12-12
 
 ### Hot-path changes

@@ -11,7 +11,8 @@ namespace BetterKingdom.Collectors
     /// </summary>
     internal static class NativeArcherMembershipRegistry
     {
-        private const float RefreshSeconds = 8f;
+        // AddArcher/RemoveArcher maintain both indexes; this is a bounded recovery pass.
+        private const float RefreshSeconds = 30f;
         private struct Entry
         {
             internal Archer Archer;
@@ -95,6 +96,7 @@ namespace BetterKingdom.Collectors
 
         internal static void OnAdded(Kingdom kingdom, Archer archer)
         {
+            ArcherPopulationResolver.Invalidate();
             if (!Enabled || !_ready || kingdom == null || archer == null) return;
             try
             {
@@ -114,6 +116,7 @@ namespace BetterKingdom.Collectors
 
         internal static void OnRemoved(Kingdom kingdom, Archer archer)
         {
+            ArcherPopulationResolver.Invalidate();
             if (!Enabled || !_ready || kingdom == null || archer == null) return;
             try
             {

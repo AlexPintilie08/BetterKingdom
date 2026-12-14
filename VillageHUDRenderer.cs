@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
@@ -22,13 +23,14 @@ namespace BetterKingdom.Collectors
         private static string _populationSummaryLine = "Population --/--";
         private static string _farmerLine = "Farmers --";
         private static string _escortLine = "Escorts --/--";
+        private static string _armyArcherLine = "Archers    --   --";
+        private static string _armyEscortLine = "Escorts    --   --";
         private static string _knightLine = "Knights --";
-        private static string _pikeLine = "Pikes --";
+        private static string _pikeLine = "Specialists  L --  R --";
         private static string _archerLine = "Archers --";
-        private static string _archerSidesLine = "  Free · Left -- · Right --";
-        private static string _archerKnightLine = "  With knights --";
-        private static string _workerCountLine = "Builders -- / 100";
-        private static string _currencyLine = "Coins -- · Gems --";
+        private static string _archerSidesLine = "Free pos   L --  R --";
+        private static string _archerKnightLine = "Guard set  L --  R --";
+        private static string _workerCountLine = "Builders -- / 50";
         private static string _walletLine = "Wallet --/--";
         private static string _gemsLine = "Gems --";
         private static string _recruitmentLine = "Recruitment UNKNOWN";
@@ -37,9 +39,9 @@ namespace BetterKingdom.Collectors
         private static string _farmLine = "Plots -- · Farms --";
         private static string _bakeryLine;
         private static string _toolLineOne = "Tools · Bows -- · Hammers --";
-        private static string _toolLineTwo = "       Scythes -- · Pikes --";
+        private static string _toolLineTwo = "       Scythes -- · Specialists --";
         private static string _toolCompactLine = "Bows -- · Hammers --";
-        private static string _toolCompactLineTwo = "Scythes -- · Pikes --";
+        private static string _toolCompactLineTwo = "Scythes -- · Specialists --";
         private static string _otherToolLine;
         private static string _jobsLine = "Jobs --";
         private static string _cliffSideLine = "Cliff: —";
@@ -49,7 +51,13 @@ namespace BetterKingdom.Collectors
         private static string _automationLine = "AutoBuy OFF · Deposit ON";
         private static string _bakeryEconomyLine = "Bakery --";
         private static int _automationState = -1;
-        private static string _automationBlockCode;
+        private static string _automationRequested;
+        private static string _automationDisplayedActivity;
+        private static string _recruitmentStatusSource;
+        private static bool _automationCritical;
+        private static string _automationActivityCandidate;
+        private static string _automationActivityDisplayed;
+        private static float _automationActivityCandidateSince;
         private static string _text;
         private static Texture2D _kingdomTitleTexture;
         private static Texture2D _kingdomBodyTexture;
@@ -82,8 +90,10 @@ namespace BetterKingdom.Collectors
         private static int _farmerTargetCount = -1;
         private static ArcherPopulationSnapshot _latestArcherPopulation;
         private static SmartPopulationSnapshot _latestPopulation;
+        private static SpecialistPopulationSnapshot _latestSpecialists;
         private static bool _hasLatestArcherPopulation;
         private static bool _hasLatestPopulation;
+        private static bool _hasLatestSpecialists;
         private static string _lastDiagnosticState;
         private static string _lastArcherDiagnosticState;
         private static string _lastPikeDiagnosticState;
@@ -95,10 +105,10 @@ namespace BetterKingdom.Collectors
         private static int _sceneKingdomId;
         private static int _cliffSampleAttempts;
         private static float _nextCliffRetry;
-        private static Il2CppReferenceArray<UnityEngine.Object> _peasants;
-        private static Il2CppReferenceArray<UnityEngine.Object> _ninjas;
-        private static Il2CppReferenceArray<UnityEngine.Object> _farmhouses;
-        private static Il2CppReferenceArray<UnityEngine.Object> _toolShops;
+        private static string _confirmedCliffSide;
+        private static int _confirmedCliffKingdomId;
+        private static int _confirmedCliffIsland = -1;
+        private static System.Collections.Generic.List<PayableShop> _toolShops;
         private static Il2CppReferenceArray<Worker> _workerSnapshot;
         private static Il2CppReferenceArray<Archer> _archerSnapshot;
         private static Il2CppReferenceArray<Pikeman> _pikemanSnapshot;
@@ -115,12 +125,17 @@ namespace BetterKingdom.Collectors
         private static int _lastRightWallDiagnosticMax = int.MinValue;
         private static float _nextWallHealthDiagnostic;
         private static string _pendingWallHealthDiagnostic;
-        private static readonly string[] _textInputSnapshot = new string[30];
-        private static readonly string[] _previousTextInputSnapshot = new string[30];
+        private static readonly string[] _bodyTextInputSnapshot = new string[25];
+        private static readonly string[] _previousBodyTextInputSnapshot = new string[25];
+        private static readonly string[] _economyTextInputSnapshot = new string[6];
+        private static readonly string[] _previousEconomyTextInputSnapshot = new string[6];
+        private static bool _bodyInputsChanged;
+        private static readonly StringBuilder _hudTextBuilder = new StringBuilder(512);
         private static readonly HashSet<int> _seenArcherIds = new HashSet<int>();
         private static readonly HashSet<int> _pikemanIds = new HashSet<int>();
         private static readonly HashSet<int> _ninjaIds = new HashSet<int>();
         private static readonly HashSet<int> _seenShopIds = new HashSet<int>();
+        private static readonly HashSet<int> _seenFarmhouseIds = new HashSet<int>();
         private static readonly HashSet<int> _seenPortalIds = new HashSet<int>();
         private static bool _hasTextInputSnapshot;
 
@@ -189,6 +204,12 @@ namespace BetterKingdom.Collectors
                 ClearSceneObjectCache();
                 _cliffSampleAttempts = 1;
                 _nextCliffRetry = Time.unscaledTime + 2f;
+                if (_confirmedCliffKingdomId != kingdomId || _confirmedCliffIsland != islandIndex)
+                {
+                    _confirmedCliffSide = null;
+                    _confirmedCliffKingdomId = kingdomId;
+                    _confirmedCliffIsland = islandIndex;
+                }
                 SampleCliffSide(kingdom);
             }
             else if (_cliffSampleAttempts == 1 && Time.unscaledTime >= _nextCliffRetry)
@@ -238,15 +259,19 @@ namespace BetterKingdom.Collectors
                 if (now >= _nextFarmRefresh)
                 {
                     _nextFarmRefresh = now + HudLayoutRules.FarmRefreshSeconds;
-                    SampleFarms();
+                    SampleFarms(kingdom);
                     sampleDue = true;
                 }
 
                 bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
                 bool layoutChanged = detailedMode != _lastDetailedMode;
                 bool renderedInputsChanged = (sampleDue || layoutChanged || _text == null) &&
-                    (RenderedInputsChanged(detailedMode) || _text == null);
-                if (renderedInputsChanged) RebuildText();
+                    (RenderedInputsChanged(detailedMode, layoutChanged || _text == null) || _text == null);
+                if (_text == null || renderedInputsChanged && _bodyInputsChanged)
+                {
+                    RebuildText();
+                    _bodyInputsChanged = false;
+                }
                 _recruitmentTint = RecruitmentTint();
                 _automationTint = AutomationTint();
                 PrepareHudTextures(renderedInputsChanged || Screen.width != _preparedScreenWidth ||
@@ -380,11 +405,17 @@ namespace BetterKingdom.Collectors
             return texture == null ? default(Rect) : new Rect(x, y, texture.width * scale, texture.height * scale);
         }
 
-        private static int MaxWidth(params Texture2D[] textures)
+        private static int MaxWidth(Texture2D first, Texture2D second, Texture2D third, Texture2D fourth,
+            Texture2D fifth, Texture2D sixth, Texture2D seventh)
         {
             int width = 0;
-            for (int i = 0; i < textures.Length; i++)
-                if (textures[i] != null && textures[i].width > width) width = textures[i].width;
+            if (first != null && first.width > width) width = first.width;
+            if (second != null && second.width > width) width = second.width;
+            if (third != null && third.width > width) width = third.width;
+            if (fourth != null && fourth.width > width) width = fourth.width;
+            if (fifth != null && fifth.width > width) width = fifth.width;
+            if (sixth != null && sixth.width > width) width = sixth.width;
+            if (seventh != null && seventh.width > width) width = seventh.width;
             return width;
         }
 
@@ -418,7 +449,7 @@ namespace BetterKingdom.Collectors
 
         private static Color AutomationTint()
         {
-            if (_automationLine.IndexOf("BLOCKED", StringComparison.Ordinal) >= 0)
+            if (_automationLine.IndexOf("ERROR ·", StringComparison.Ordinal) >= 0)
                 return new Color(1f, 0.46f, 0.36f, 1f);
             return (_automationState & 1) != 0
                 ? new Color(0.60f, 0.91f, 0.58f, 1f)
@@ -452,6 +483,11 @@ namespace BetterKingdom.Collectors
             _sceneReady = false;
             _sceneIsland = -1;
             _sceneKingdomId = 0;
+            _confirmedCliffSide = null;
+            _confirmedCliffKingdomId = 0;
+            _confirmedCliffIsland = -1;
+            _hasLatestSpecialists = false;
+            _latestSpecialists = default(SpecialistPopulationSnapshot);
             PixelTextRenderer.CleanupVillageTextures();
             _preparedScreenWidth = -1;
             _preparedScreenHeight = -1;
@@ -466,13 +502,14 @@ namespace BetterKingdom.Collectors
             _populationSummaryLine = "Population --/--";
             _farmerLine = "Farmers --";
             _escortLine = "Escorts --/--";
+            _armyArcherLine = "Archers    --   --";
+            _armyEscortLine = "Escorts    --   --";
             _knightLine = "Knights --";
-            _pikeLine = "Pikes --";
+            _pikeLine = "Specialists  L --  R --";
             _archerLine = "Archers --";
-            _archerSidesLine = "  Free · Left -- · Right --";
-            _archerKnightLine = "  With knights --";
-            _workerCountLine = "Builders -- / 100";
-            _currencyLine = "Coins -- · Gems --";
+            _archerSidesLine = "Free pos   L --  R --";
+            _archerKnightLine = "Guard set  L --  R --";
+            _workerCountLine = "Builders -- / 50";
             _walletLine = "Wallet --/--";
             _gemsLine = "Gems --";
             _recruitmentLine = "Recruitment UNKNOWN";
@@ -481,9 +518,9 @@ namespace BetterKingdom.Collectors
             _farmLine = "Plots -- · Farms --";
             _bakeryLine = null;
             _toolLineOne = "Tools · Bows -- · Hammers --";
-            _toolLineTwo = "       Scythes -- · Pikes --";
+            _toolLineTwo = "       Scythes -- · Specialists --";
             _toolCompactLine = "Bows -- · Hammers --";
-            _toolCompactLineTwo = "Scythes -- · Pikes --";
+            _toolCompactLineTwo = "Scythes -- · Specialists --";
             _otherToolLine = null;
             _jobsLine = "Jobs --";
             _cliffSideLine = "Cliff: —";
@@ -493,12 +530,17 @@ namespace BetterKingdom.Collectors
             _automationLine = "AutoBuy OFF · Deposit ON";
             _bakeryEconomyLine = "Bakery --";
             _automationState = -1;
-            _automationBlockCode = null;
+            _automationActivityCandidate = null;
+            _automationActivityDisplayed = null;
+            _automationActivityCandidateSince = 0f;
             ClearSceneObjectCache();
             _text = null;
             _hasTextInputSnapshot = false;
-            Array.Clear(_textInputSnapshot, 0, _textInputSnapshot.Length);
-            Array.Clear(_previousTextInputSnapshot, 0, _previousTextInputSnapshot.Length);
+            Array.Clear(_bodyTextInputSnapshot, 0, _bodyTextInputSnapshot.Length);
+            Array.Clear(_previousBodyTextInputSnapshot, 0, _previousBodyTextInputSnapshot.Length);
+            Array.Clear(_economyTextInputSnapshot, 0, _economyTextInputSnapshot.Length);
+            Array.Clear(_previousEconomyTextInputSnapshot, 0, _previousEconomyTextInputSnapshot.Length);
+            _bodyInputsChanged = true;
             _seenArcherIds.Clear();
             _pikemanIds.Clear();
             _ninjaIds.Clear();
@@ -520,8 +562,8 @@ namespace BetterKingdom.Collectors
                 _farmerLine = "Farmers " + N(farmers);
                 _knightLine = "Knights " + N(knights);
                 _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
-                int workerTarget = Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value);
-                _workerCountLine = "Builders " + N(workers) + " / " + N(workerTarget);
+                int workerTarget = Plugin.WorkerTarget == null ? 50 : Math.Max(0, Plugin.WorkerTarget.Value);
+                _workerCountLine = "Builders " + N(workers).PadLeft(3) + " / " + N(workerTarget).PadLeft(3);
                 SampleArcherDistribution(kingdom);
                 SamplePikes(kingdom);
             }
@@ -530,11 +572,11 @@ namespace BetterKingdom.Collectors
                 _farmerLine = "Farmers --";
                 _farmerCount = -1;
                 _knightLine = "Knights --";
-                _pikeLine = "Pikes --";
+                _pikeLine = "Specialists  L --  R --";
                 _archerLine = "Archers --";
-                _archerSidesLine = "  Free · Left -- · Right --";
+                _archerSidesLine = "Free pos   L --  R --";
                 _archerKnightLine = "  Knight Archers --";
-                _workerCountLine = "Builders -- / 100";
+                _workerCountLine = "Builders -- /  50";
                 ReportWarning("VillageHUD kingdom population read failed: " + ex.GetType().Name);
             }
 
@@ -549,7 +591,10 @@ namespace BetterKingdom.Collectors
                 else
                 {
                     _hasLatestPopulation = false;
-                    _peasantsLine = "Peasants " + N(CountAvailablePeasants(_peasants));
+                    if (!SmartRecruitmentPopulation.TryCountAvailablePeasantsFromNativeRegistry(
+                        kingdom, out int availablePeasants, out string peasantReason))
+                        throw new InvalidOperationException(peasantReason ?? "native Peasant registry is unavailable");
+                    _peasantsLine = "Peasants " + N(availablePeasants);
                 }
                 UpdatePopulationSummary();
                 _recruitmentLine = "Recruitment " + (AutoBankerRuntime.RecruitmentHudStatus ?? "UNKNOWN");
@@ -569,15 +614,13 @@ namespace BetterKingdom.Collectors
             {
                 Player player = kingdom == null ? null : kingdom.GetPlayer(0);
                 if (player == null) throw new InvalidOperationException("Kingdom.GetPlayer(0)=null");
-                _walletLine = "Wallet " + N(player.coins) + "/" + N(AutoDeposit.ActiveWalletCoinLimit);
-                _gemsLine = "Gems " + N(player.gems);
-                _currencyLine = _walletLine + " · " + _gemsLine;
+                _walletLine = "Wallet " + N(player.coins).PadLeft(5) + "/" + N(AutoDeposit.ActiveWalletCoinLimit).PadLeft(5);
+                _gemsLine = "Gems " + N(player.gems).PadLeft(5);
             }
             catch (Exception ex)
             {
-                _walletLine = "Wallet --/--";
-                _gemsLine = "Gems --";
-                _currencyLine = _walletLine + " · " + _gemsLine;
+                _walletLine = "Wallet " + "--".PadLeft(5) + "/" + "--".PadLeft(5);
+                _gemsLine = "Gems " + "--".PadLeft(5);
                 ReportWarning("VillageHUD player currency read failed: " + ex.GetType().Name);
             }
         }
@@ -591,12 +634,17 @@ namespace BetterKingdom.Collectors
                 int escorts = escortTarget > int.MaxValue ? int.MaxValue : (int)escortTarget;
                 int required = SmartRecruitmentPopulation.RequiredPopulation(
                     _farmerTargetCount,
-                    Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value),
+                    Plugin.WorkerTarget == null ? 50 : Math.Max(0, Plugin.WorkerTarget.Value),
                     Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value),
                     escorts,
                     Plugin.ReservePeasants == null ? 0 : Math.Max(0, Plugin.ReservePeasants.Value),
-                    _latestPopulation.Knights);
-                _populationSummaryLine = "Population " + N(_latestPopulation.Residents) + "/" + N(required);
+                    _latestPopulation.Knights,
+                    Plugin.EnableSpecialistAutoRecruitment != null && Plugin.EnableSpecialistAutoRecruitment.Value &&
+                    _hasLatestSpecialists
+                        ? (int)Math.Min(int.MaxValue, (long)(Plugin.SpecialistTargetPerSide == null
+                            ? 10 : Math.Max(0, Plugin.SpecialistTargetPerSide.Value)) * _latestSpecialists.SupportedSideCount)
+                        : 0);
+                _populationSummaryLine = "Population " + N(_latestPopulation.Residents).PadLeft(3) + "/" + N(required).PadLeft(3);
                 return;
             }
             _populationSummaryLine = AutoBankerRuntime.PopulationHudSummaryLine ?? "Population --/--";
@@ -613,21 +661,22 @@ namespace BetterKingdom.Collectors
 
         private static void RefreshSceneObjectCache()
         {
-            if (Time.unscaledTime < _nextSceneObjectDiscovery && _peasants != null &&
-                _ninjas != null && _farmhouses != null && _toolShops != null) return;
+            if (Time.unscaledTime < _nextSceneObjectDiscovery && _toolShops != null) return;
             _nextSceneObjectDiscovery = Time.unscaledTime + HudLayoutRules.SceneObjectDiscoverySeconds;
-            _peasants = UnityObjectScanCache.FindObjects<Peasant>(PerformanceSubsystem.VillageHudSampling);
-            _ninjas = UnityObjectScanCache.FindObjects<Ninja>(PerformanceSubsystem.VillageHudSampling);
-            _farmhouses = UnityObjectScanCache.FindObjects<Farmhouse>(PerformanceSubsystem.VillageHudSampling);
-            _toolShops = UnityObjectScanCache.FindObjects<PayableShop>(PerformanceSubsystem.VillageHudSampling);
+            if (!NativeShopRegistry.TryGetShops(PerformanceSubsystem.VillageHudSampling,
+                out System.Collections.Generic.List<PayableShop> shops, out string reason))
+            {
+                _toolShops = null;
+                throw new InvalidOperationException("native PayableShop registry unavailable: " + reason);
+            }
+            _toolShops = shops;
         }
 
         private static void ClearSceneObjectCache()
         {
-            _peasants = null;
-            _ninjas = null;
-            _farmhouses = null;
             _toolShops = null;
+            _hasLatestSpecialists = false;
+            _latestSpecialists = default(SpecialistPopulationSnapshot);
             _workerSnapshot = null;
             _archerSnapshot = null;
             _pikemanSnapshot = null;
@@ -699,38 +748,57 @@ namespace BetterKingdom.Collectors
             _wallSnapshotCount = count;
         }
 
-        private static int CountAvailablePeasants(Il2CppReferenceArray<UnityEngine.Object> objects)
-        {
-            if (objects == null) throw new InvalidOperationException("Scene object cache is unavailable");
-            int count = 0;
-            for (int i = 0; i < objects.Length; i++)
-            {
-                Peasant item = objects[i] == null ? null : objects[i].TryCast<Peasant>();
-                if (item == null || !item.isActiveAndEnabled || item.gameObject == null || !item.gameObject.activeInHierarchy) continue;
-                GameObject owner = item.gameObject;
-                if (owner.GetComponent<Farmer>() != null || owner.GetComponent<Worker>() != null ||
-                    owner.GetComponent<Archer>() != null || owner.GetComponent<Knight>() != null) continue;
-                count++;
-            }
-            return count;
-        }
-
         private static void UpdateAutomationState()
         {
-            _recruitmentLine = "Recruitment " + (AutoBankerRuntime.RecruitmentHudStatus ?? "UNKNOWN");
+            string recruitmentStatus = AutoBankerRuntime.RecruitmentHudStatus ?? "UNKNOWN";
+            if (!string.Equals(recruitmentStatus, _recruitmentStatusSource, StringComparison.Ordinal))
+            {
+                _recruitmentStatusSource = recruitmentStatus;
+                _recruitmentLine = "Recruitment " + recruitmentStatus;
+            }
             bool autoBuy = Plugin.AutoBankerEnabled != null && Plugin.AutoBankerEnabled.Value &&
                 Plugin.EnableAutomaticPurchases != null && Plugin.EnableAutomaticPurchases.Value;
-            bool testMode = Plugin.AutoBankerOnePurchaseTestMode != null && Plugin.AutoBankerOnePurchaseTestMode.Value;
             bool autoDeposit = Plugin.EnableAutoDeposit != null && Plugin.EnableAutoDeposit.Value;
-            int state = (autoBuy ? 1 : 0) | (testMode ? 2 : 0) | (autoDeposit ? 4 : 0);
-            string blockCode = autoBuy ? AutoBankerRuntime.HudBlockingStatus : null;
-            if (_automationState == state && string.Equals(_automationBlockCode, blockCode, StringComparison.Ordinal)) return;
+            int state = (autoBuy ? 1 : 0) | (autoDeposit ? 2 : 0);
+            float now = Time.unscaledTime;
+            string requested = autoBuy ? AutoBankerRuntime.HudOperationalStatus : "OFF";
+            if (string.IsNullOrEmpty(requested)) requested = autoBuy ? "READY" : "OFF";
+            bool critical = autoBuy && AutoBankerRuntime.HudOperationalStatusCritical;
+            bool statusChanged = state != _automationState || critical != _automationCritical ||
+                !string.Equals(requested, _automationRequested, StringComparison.Ordinal);
+            if (statusChanged)
+            {
+                _automationRequested = requested;
+                _automationCritical = critical;
+                string candidate = critical ? "ERROR · " + requested :
+                    string.Equals(requested, "TARGETS MET", StringComparison.Ordinal) || requested.StartsWith("BUYING ", StringComparison.Ordinal)
+                        ? requested : "WAITING · " + requested;
+                _automationActivityCandidate = candidate;
+                if (critical)
+                {
+                    _automationActivityDisplayed = candidate;
+                    _automationActivityCandidateSince = now;
+                }
+                else
+                {
+                    _automationActivityCandidateSince = now;
+                    if (_automationActivityDisplayed == null) _automationActivityDisplayed = candidate;
+                }
+            }
+            else if (!critical && !string.Equals(_automationActivityDisplayed, _automationActivityCandidate, StringComparison.Ordinal) &&
+                now >= _automationActivityCandidateSince && now - _automationActivityCandidateSince >= 2.5f)
+            {
+                _automationActivityDisplayed = _automationActivityCandidate;
+            }
+            string activity = autoBuy ? (_automationActivityDisplayed ?? _automationActivityCandidate ?? "WAITING · READY") : "OFF";
+            if (_automationState == state && string.Equals(_automationDisplayedActivity, activity, StringComparison.Ordinal) &&
+                !statusChanged) return;
             _automationState = state;
-            _automationBlockCode = blockCode;
-            string autoBuyStatus = blockCode == "TARGETS MET" ? "TARGETS MET" :
-                blockCode != null ? "BLOCKED " + blockCode : autoBuy ? testMode ? "TEST" : "ON" : "OFF";
-            _automationLine = "AutoBuy " + autoBuyStatus +
-                " · Deposit " + (autoDeposit ? "ON" : "OFF");
+            _automationDisplayedActivity = activity;
+            _automationLine = "AutoBuy " + (autoBuy ? "ON" : "OFF") + " · Deposit " + (autoDeposit ? "ON" : "OFF") +
+                "\nActivity " + activity.PadRight(24);
+            _automationTint = critical ? new Color(1f, 0.46f, 0.36f, 1f) :
+                autoBuy ? new Color(0.60f, 0.91f, 0.58f, 1f) : new Color(0.78f, 0.76f, 0.70f, 1f);
         }
 
         private static void SampleWorkerAssignments(Kingdom kingdom)
@@ -779,8 +847,10 @@ namespace BetterKingdom.Collectors
                     _hasLatestArcherPopulation = false;
                     _escortLine = "Escorts --/--";
                     _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
-                    _archerSidesLine = "  Free · Left -- · Right --";
+                    _archerSidesLine = "Free pos   L --  R --";
                     _archerKnightLine = "  Knight Archers --";
+                    _armyArcherLine = "Archers    --   --";
+                    _armyEscortLine = "Escorts    --   --";
                     ReportScopedDiagnostic(ref _lastArcherDiagnosticState, "unavailable:" + reason,
                         "VillageHUD archer split is unavailable: " + reason + ".");
                     return;
@@ -789,12 +859,16 @@ namespace BetterKingdom.Collectors
                 int cap = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
                 _latestArcherPopulation = snapshot;
                 _hasLatestArcherPopulation = snapshot.Unresolved == 0;
-                _archerLine = "Archers " + N(snapshot.Free) + " / " + N(cap);
-                _escortLine = "Escorts " + N(snapshot.KnightAttached) + "/" +
-                    N(snapshot.KnightAttached + snapshot.AvailableKnightSlots);
-                _archerSidesLine = "  Free · Left " + N(snapshot.FreeLeft) + " · Right " + N(snapshot.FreeRight);
-                _archerKnightLine = "  Knight Archers " + N(snapshot.KnightAttached) +
-                    " · Escort slots " + N(snapshot.AvailableKnightSlots) +
+                _archerLine = "Archers " + N(snapshot.Free).PadLeft(3) + " / " + N(cap).PadLeft(3);
+                _archerSidesLine = FormatSideCounts("Free pos", snapshot.FreeLeft, snapshot.FreeRight);
+                _archerKnightLine = FormatSideCounts("Guard set", snapshot.GuardLeft, snapshot.GuardRight);
+                _armyArcherLine = FormatArmyCounts("Archers", snapshot.GuardLeft, snapshot.GuardRight);
+                _armyEscortLine = FormatArmyCounts("Escorts", snapshot.KnightAttachedLeft, snapshot.KnightAttachedRight);
+                _escortLine = "Escorts " + N(snapshot.KnightAttached).PadLeft(3) + "/" +
+                    N(snapshot.KnightAttached + snapshot.AvailableKnightSlots).PadLeft(3) +
+                    " (L " + N(snapshot.KnightAttachedLeft) + " R " + N(snapshot.KnightAttachedRight) + ")";
+                _knightLine = FormatArmyCounts("Knights", snapshot.KnightsLeft, snapshot.KnightsRight);
+                _archerKnightLine += " · Escort slots " + N(snapshot.AvailableKnightSlots) +
                     (snapshot.Unresolved > 0 ? " · Unresolved " + N(snapshot.Unresolved) : string.Empty);
                 if (snapshot.Unresolved > 0)
                     ReportScopedDiagnostic(ref _lastArcherDiagnosticState,
@@ -809,8 +883,10 @@ namespace BetterKingdom.Collectors
                 _hasLatestArcherPopulation = false;
                 _escortLine = "Escorts --/--";
                 _archerLine = "Archers -- / " + N(Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value));
-                _archerSidesLine = "  Free · Left -- · Right --";
+                _archerSidesLine = "Free pos   L --  R --";
                 _archerKnightLine = "  Knight Archers --";
+                _armyArcherLine = "Archers    --   --";
+                _armyEscortLine = "Escorts    --   --";
                 ReportWarning("VillageHUD archer assignment read failed: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
@@ -819,73 +895,40 @@ namespace BetterKingdom.Collectors
         {
             try
             {
-                var nativePikemen = kingdom.Pikemen;
-                var nativeCharacters = GameAccess.Read<System.Collections.Generic.HashSet<Character>>(kingdom, "_characters");
-                if (nativePikemen == null || nativeCharacters == null)
-                { _pikeLine = "Pikes --"; return; }
-
-                _pikemanIds.Clear();
-                _ninjaIds.Clear();
-                int nativePikemanCount = nativePikemen.Count;
-                EnsurePikemanSnapshot(nativePikemanCount);
-                nativePikemen.CopyTo(_pikemanSnapshot, 0);
-                ClearPikemanSnapshotTail(nativePikemanCount);
-                RuntimePerformanceDiagnostics.RecordSnapshot(PerformanceSubsystem.VillageHudSampling, nativePikemanCount);
-                for (int i = 0; i < nativePikemanCount; i++)
+                if (!SpecialistPopulationResolver.TryRead(kingdom, out SpecialistPopulationSnapshot snapshot, out string reason))
                 {
-                    Pikeman pikeman = _pikemanSnapshot[i];
-                    if (pikeman == null || pikeman.gameObject == null || !pikeman.isActiveAndEnabled ||
-                        !pikeman.gameObject.activeInHierarchy) continue;
-                    Character character = pikeman.GetComponent<Character>();
-                    if (character == null) character = pikeman.GetComponentInParent<Character>();
-                    if (character == null || character.GetInstanceID() == 0)
-                    { _pikeLine = "Pikes --"; ReportScopedDiagnostic(ref _lastPikeDiagnosticState, "pikeman-identity-missing", "VillageHUD pike total is unavailable because a live Pikeman has no Character identity."); return; }
-                    _pikemanIds.Add(character.GetInstanceID());
-                }
-                if (_pikemanIds.Count != nativePikemanCount)
-                {
-                    _pikeLine = "Pikes --";
-                    ReportScopedDiagnostic(ref _lastPikeDiagnosticState, "registry-mismatch:" + nativePikemen.Count + ":" + _pikemanIds.Count,
-                        "VillageHUD pike total is unavailable: active unique Pikeman identities do not match Kingdom.Pikemen.");
+                    _hasLatestSpecialists = false;
+                    _pikeLine = "Specialists  L --  R --";
+                    ReportScopedDiagnostic(ref _lastPikeDiagnosticState, "unavailable:" + reason,
+                        "VillageHUD native specialist side counts are unavailable: " + reason + ".");
                     return;
                 }
-
-                Il2CppReferenceArray<UnityEngine.Object> ninjas = _ninjas;
-                for (int i = 0; i < ninjas.Length; i++)
-                {
-                    Ninja ninja = ninjas[i] == null ? null : ninjas[i].TryCast<Ninja>();
-                    if (ninja == null || ninja.gameObject == null || !ninja.isActiveAndEnabled ||
-                        !ninja.gameObject.activeInHierarchy) continue;
-                    Character character = ninja.GetComponent<Character>();
-                    if (character == null) character = ninja.GetComponentInParent<Character>();
-                    if (character == null || character.GetInstanceID() == 0)
-                    { _pikeLine = "Pikes --"; ReportScopedDiagnostic(ref _lastPikeDiagnosticState, "ninja-identity-missing", "VillageHUD pike total is unavailable because a live Ninja has no Character identity."); return; }
-                    if (!nativeCharacters.Contains(character)) continue;
-                    _ninjaIds.Add(character.GetInstanceID());
-                }
-
-                _pikeLine = "Pikes " + N(HudLayoutRules.CountUniqueUnitIds(_pikemanIds, _ninjaIds));
+                _latestSpecialists = snapshot;
+                _hasLatestSpecialists = true;
+                string label = snapshot.CultureAmbiguous ? "Specialists" : snapshot.DisplayName;
+                _pikeLine = FormatArmyCounts(label, snapshot.LeftTotal, snapshot.RightTotal);
                 ReportScopedDiagnostic(ref _lastPikeDiagnosticState, "complete",
-                    "VillageHUD Pikes total combines distinct active Pikeman and Ninja Character identities.");
+                    "VillageHUD specialist side counts use distinct native Kingdom.Character identities and native side fields; culture=" + label + ".");
             }
             catch (Exception ex)
             {
-                _pikeLine = "Pikes --";
+                _hasLatestSpecialists = false;
+                _pikeLine = "Specialists  L --  R --";
                 ReportWarning("VillageHUD pike/Ninja read failed: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
 
         private static void SamplePendingTools()
         {
-            int bows = 0, hammers = 0, scythes = 0, pikes = 0, other = 0;
+            int bows = 0, hammers = 0, scythes = 0, pikes = 0, ninjas = 0, other = 0;
             try
             {
-                Il2CppReferenceArray<UnityEngine.Object> shops = _toolShops;
+                System.Collections.Generic.List<PayableShop> shops = _toolShops;
                 if (shops == null) throw new InvalidOperationException("native shop cache is unavailable");
                 _seenShopIds.Clear();
-                for (int i = 0; i < shops.Length; i++)
+                for (int i = 0; i < shops.Count; i++)
                 {
-                    PayableShop shop = shops[i] == null ? null : shops[i].TryCast<PayableShop>();
+                    PayableShop shop = shops[i];
                     if (shop == null || shop.gameObject == null || !shop.isActiveAndEnabled ||
                         !_seenShopIds.Add(shop.GetInstanceID()) || shop.itemPrefab == null ||
                         shop.itemPrefab.TryCast<DroppableTool>() == null) continue;
@@ -902,42 +945,56 @@ namespace BetterKingdom.Collectors
                         case HudToolCategory.Hammer: added = HudLayoutRules.TryAccumulateCount(ref hammers, count); break;
                         case HudToolCategory.Scythe: added = HudLayoutRules.TryAccumulateCount(ref scythes, count); break;
                         case HudToolCategory.Pike: added = HudLayoutRules.TryAccumulateCount(ref pikes, count); break;
+                        case HudToolCategory.Ninja: added = HudLayoutRules.TryAccumulateCount(ref ninjas, count); break;
                         default: added = HudLayoutRules.TryAccumulateCount(ref other, count); break;
                     }
                     if (!added) throw new InvalidOperationException("Native shop pending-item count was negative or overflowed.");
                 }
 
                 _toolLineOne = "Tools · Bows " + N(bows) + " · Hammers " + N(hammers);
-                _toolLineTwo = "       Scythes " + N(scythes) + " · Pikes " + N(pikes);
+                string specialistLabel = _hasLatestSpecialists && !_latestSpecialists.CultureAmbiguous
+                    ? _latestSpecialists.DisplayName : "Specialists";
+                int specialistTools = checked(pikes + ninjas);
+                _toolLineTwo = "       Scythes " + N(scythes) + " · " + specialistLabel + " tools " + N(specialistTools);
                 _otherToolLine = other > 0 ? "       Other tools " + N(other) : null;
                 _toolCompactLine = "Bows " + N(bows) + " · Hammers " + N(hammers);
-                _toolCompactLineTwo = "Scythes " + N(scythes) + " · Pikes " + N(pikes) +
+                _toolCompactLineTwo = "Scythes " + N(scythes) + " · " + specialistLabel + " tools " + N(specialistTools) +
                     (other > 0 ? " · Other " + N(other) : string.Empty);
             }
             catch (Exception ex)
             {
                 _toolLineOne = "Tools · Bows -- · Hammers --";
-                _toolLineTwo = "       Scythes -- · Pikes --";
+                _toolLineTwo = "       Scythes -- · Specialists --";
                 _toolCompactLine = "Bows -- · Hammers --";
-                _toolCompactLineTwo = "Scythes -- · Pikes --";
+                _toolCompactLineTwo = "Scythes -- · Specialists --";
                 _otherToolLine = null;
                 ReportWarning("VillageHUD native pending-tool read failed: " + ex.GetType().Name + ": " + ex.Message);
             }
+        }
+
+        private static string FormatSideCounts(string label, int left, int right)
+        {
+            return (label ?? string.Empty).PadRight(10) + "L " + N(left).PadLeft(3) + " R " + N(right).PadLeft(3);
+        }
+
+        private static string FormatArmyCounts(string label, int left, int right)
+        {
+            return (label ?? string.Empty).PadRight(10) + " " + N(left).PadLeft(3) + "  " + N(right).PadLeft(3);
         }
 
         private static void SampleBakeries()
         {
             try
             {
-                Il2CppReferenceArray<UnityEngine.Object> shops = _toolShops;
+                System.Collections.Generic.List<PayableShop> shops = _toolShops;
                 if (shops == null) throw new InvalidOperationException("native shop cache is unavailable");
                 int bakeryCount = 0;
                 int stock = 0;
                 int capacity = 0;
                 _seenShopIds.Clear();
-                for (int i = 0; i < shops.Length; i++)
+                for (int i = 0; i < shops.Count; i++)
                 {
-                    PayableShop shop = shops[i] == null ? null : shops[i].TryCast<PayableShop>();
+                    PayableShop shop = shops[i];
                     if (shop == null || shop.gameObject == null || !shop.isActiveAndEnabled ||
                         !shop.gameObject.activeInHierarchy || shop.GetComponent<Baker>() == null ||
                         !_seenShopIds.Add(shop.GetInstanceID())) continue;
@@ -948,9 +1005,9 @@ namespace BetterKingdom.Collectors
                     capacity = checked(capacity + maximum);
                     bakeryCount++;
                 }
-                _bakeryLine = bakeryCount == 0 ? null : "Bakery " + N(stock) + "/" + N(capacity);
+                _bakeryLine = bakeryCount == 0 ? null : "Bakery " + N(stock).PadLeft(3) + "/" + N(capacity).PadLeft(3);
                 _bakeryEconomyLine = bakeryCount == 0 ? null : _bakeryLine + " · En route " +
-                    (_hasLatestPopulation ? N(_latestPopulation.BeggarsEnRoute) : "--");
+                    (_hasLatestPopulation ? N(_latestPopulation.BeggarsEnRoute) : "--").PadLeft(3);
             }
             catch (Exception ex)
             {
@@ -996,15 +1053,23 @@ namespace BetterKingdom.Collectors
                 string side;
                 if (HudLayoutRules.TryResolveCliffSide(cliffCount, cliffX, kingdom.CampfireWorldPosition, out side))
                 {
+                    _confirmedCliffSide = side;
+                    _confirmedCliffKingdomId = kingdom.GetInstanceID();
+                    _confirmedCliffIsland = _sceneIsland;
                     _cliffSideLine = "Cliff: " + side;
                     ReportScopedDiagnostic(ref _lastCliffDiagnosticState, "resolved:" + _sceneIsland + ":" + side,
                         "VillageHUD cliff side resolved from the active Portal.Type.Cliff position and CampfireWorldPosition.");
                 }
                 else
                 {
-                    _cliffSideLine = "Cliff: —";
+                    bool destroyedOnKnownSide = cliffCount == 0 && !string.IsNullOrEmpty(_confirmedCliffSide) &&
+                        _confirmedCliffKingdomId == kingdom.GetInstanceID() && _confirmedCliffIsland == _sceneIsland;
+                    _cliffSideLine = destroyedOnKnownSide
+                        ? "Cliff: " + _confirmedCliffSide + " — DESTROYED" : "Cliff: —";
                     ReportScopedDiagnostic(ref _lastCliffDiagnosticState, "unresolved:" + _sceneIsland + ":" + cliffCount,
-                        "VillageHUD cliff side is unavailable: expected exactly one active Cliff portal away from the kingdom center; found " + cliffCount + ".");
+                        destroyedOnKnownSide
+                            ? "The previously confirmed Cliff side is retained for this island after its last active Cliff portal was destroyed."
+                            : "VillageHUD cliff side is unavailable: expected exactly one active Cliff portal away from the kingdom center; found " + cliffCount + ".");
                 }
             }
             catch (Exception ex)
@@ -1109,29 +1174,37 @@ namespace BetterKingdom.Collectors
 
             float now = Time.unscaledTime;
             if (_pendingWallHealthDiagnostic == null || now < _nextWallHealthDiagnostic) return;
-            _nextWallHealthDiagnostic = now + 5f;
+            // This is an informational snapshot; the HUD itself still refreshes at
+            // its normal cadence. Avoid frequent synchronous Unity log writes during
+            // repeated wall damage/repair changes.
+            _nextWallHealthDiagnostic = now + 30f;
             Plugin.LogSource?.LogInfo(_pendingWallHealthDiagnostic);
             _pendingWallHealthDiagnostic = null;
         }
 
-        private static void SampleFarms()
+        private static void SampleFarms(Kingdom kingdom)
         {
             try
             {
-                Il2CppReferenceArray<UnityEngine.Object> farmhouses = _farmhouses;
-                if (farmhouses == null) throw new InvalidOperationException("farm cache is unavailable");
+                if (kingdom == null || kingdom.Farmlands == null)
+                    throw new InvalidOperationException("native Kingdom.Farmlands collection is unavailable");
+                var farmlands = kingdom.Farmlands;
                 int farms = 0, spots = 0;
+                _seenFarmhouseIds.Clear();
                 _farmerTargetCount = -1;
-                for (int i = 0; i < farmhouses.Length; i++)
+#if BETTERKINGDOM_MACOS
+                foreach (Farmland farmland in farmlands)
                 {
-                    Farmhouse farmhouse = farmhouses[i] == null ? null : farmhouses[i].TryCast<Farmhouse>();
-                    if (farmhouse == null || farmhouse.gameObject == null ||
-                        !farmhouse.gameObject.activeInHierarchy || farmhouse.isStable) continue;
-                    farms++;
-                    if (farmhouse.farmlands == null)
-                    { _farmLine = "Plots -- · Farms --"; return; }
-                    spots += farmhouse.farmlands.Count;
+                    AccumulateFarmSummary(farmland, ref spots, ref farms);
                 }
+#else
+                int count = farmlands.Count;
+                if (count < 0) throw new InvalidOperationException("native farmland count is negative");
+                var snapshot = new Il2CppReferenceArray<Farmland>(count);
+                farmlands.CopyTo(snapshot, 0);
+                for (int i = 0; i < snapshot.Length; i++)
+                    AccumulateFarmSummary(snapshot[i], ref spots, ref farms);
+#endif
                 _farmerTargetCount = spots;
                 _farmLine = "Plots " + N(spots) + " · Farms " + N(farms);
                 UpdatePopulationSummary();
@@ -1145,51 +1218,72 @@ namespace BetterKingdom.Collectors
             }
         }
 
+        private static void AccumulateFarmSummary(Farmland farmland, ref int spots, ref int farms)
+        {
+            if (farmland == null || farmland.gameObject == null || !farmland.gameObject.activeInHierarchy ||
+                !farmland.farmable) return;
+            Farmhouse farmhouse = farmland.farmhouse;
+            if (farmhouse == null || farmhouse.isStable) return;
+            int farmhouseId = farmhouse.GetInstanceID();
+            if (farmhouseId == 0) throw new InvalidOperationException("native Farmhouse has a zero instance ID");
+            if (_seenFarmhouseIds.Add(farmhouseId)) farms = checked(farms + 1);
+            spots = checked(spots + 1);
+        }
+
         private static void SampleBank(Kingdom kingdom, Game game, int islandIndex)
         {
             int balance;
             string reason;
             bool available = BankBalanceResolver.TryRead(kingdom, game, islandIndex, out balance, out reason);
-            _bankLine = available ? "Bank " + N(balance) : "Bank --";
+            _bankLine = "Bank " + (available ? N(balance) : "--").PadLeft(13);
         }
 
-        private static bool RenderedInputsChanged(bool detailedMode)
+        private static bool RenderedInputsChanged(bool detailedMode, bool layoutChanged)
         {
             int i = 0;
-            _textInputSnapshot[i++] = _peasantsLine;
-            _textInputSnapshot[i++] = _farmerLine;
-            _textInputSnapshot[i++] = _knightLine;
-            _textInputSnapshot[i++] = _pikeLine;
-            _textInputSnapshot[i++] = _archerLine;
-            _textInputSnapshot[i++] = _archerSidesLine;
-            _textInputSnapshot[i++] = _archerKnightLine;
-            _textInputSnapshot[i++] = _workerCountLine;
-            _textInputSnapshot[i++] = _currencyLine;
-            _textInputSnapshot[i++] = _workerSideLine;
-            _textInputSnapshot[i++] = _workerAvailabilityLine;
-            _textInputSnapshot[i++] = _farmLine;
-            _textInputSnapshot[i++] = _bakeryLine;
-            _textInputSnapshot[i++] = _toolLineOne;
-            _textInputSnapshot[i++] = _toolLineTwo;
-            _textInputSnapshot[i++] = _toolCompactLine;
-            _textInputSnapshot[i++] = _toolCompactLineTwo;
-            _textInputSnapshot[i++] = _otherToolLine;
-            _textInputSnapshot[i++] = _jobsLine;
-            _textInputSnapshot[i++] = _cliffSideLine;
-            _textInputSnapshot[i++] = _wallIntegrityLine;
-            _textInputSnapshot[i++] = _wallLossLine;
-            _textInputSnapshot[i++] = _bankLine;
-            _textInputSnapshot[i++] = _populationSummaryLine;
-            _textInputSnapshot[i++] = _escortLine;
-            _textInputSnapshot[i++] = _walletLine;
-            _textInputSnapshot[i++] = _gemsLine;
-            _textInputSnapshot[i++] = _recruitmentLine;
-            _textInputSnapshot[i++] = _bakeryEconomyLine;
-            _textInputSnapshot[i++] = _automationLine;
-            bool changed = VillageHudTextRules.SnapshotChanged(_textInputSnapshot,
-                _previousTextInputSnapshot, _hasTextInputSnapshot, detailedMode, _lastDetailedMode);
+            _bodyTextInputSnapshot[i++] = _peasantsLine;
+            _bodyTextInputSnapshot[i++] = _farmerLine;
+            _bodyTextInputSnapshot[i++] = _knightLine;
+            _bodyTextInputSnapshot[i++] = _pikeLine;
+            _bodyTextInputSnapshot[i++] = _archerLine;
+            _bodyTextInputSnapshot[i++] = _armyArcherLine;
+            _bodyTextInputSnapshot[i++] = _armyEscortLine;
+            _bodyTextInputSnapshot[i++] = _archerSidesLine;
+            _bodyTextInputSnapshot[i++] = _archerKnightLine;
+            _bodyTextInputSnapshot[i++] = _workerCountLine;
+            _bodyTextInputSnapshot[i++] = _workerSideLine;
+            _bodyTextInputSnapshot[i++] = _workerAvailabilityLine;
+            _bodyTextInputSnapshot[i++] = _farmLine;
+            _bodyTextInputSnapshot[i++] = _bakeryLine;
+            _bodyTextInputSnapshot[i++] = _toolLineOne;
+            _bodyTextInputSnapshot[i++] = _toolLineTwo;
+            _bodyTextInputSnapshot[i++] = _toolCompactLine;
+            _bodyTextInputSnapshot[i++] = _toolCompactLineTwo;
+            _bodyTextInputSnapshot[i++] = _otherToolLine;
+            _bodyTextInputSnapshot[i++] = _jobsLine;
+            _bodyTextInputSnapshot[i++] = _cliffSideLine;
+            _bodyTextInputSnapshot[i++] = _wallIntegrityLine;
+            _bodyTextInputSnapshot[i++] = _wallLossLine;
+            _bodyTextInputSnapshot[i++] = _populationSummaryLine;
+            _bodyTextInputSnapshot[i++] = _escortLine;
+
+            _economyTextInputSnapshot[0] = _bankLine;
+            _economyTextInputSnapshot[1] = _walletLine;
+            _economyTextInputSnapshot[2] = _gemsLine;
+            _economyTextInputSnapshot[3] = _recruitmentLine;
+            _economyTextInputSnapshot[4] = _bakeryEconomyLine;
+            _economyTextInputSnapshot[5] = _automationLine;
+
+            bool hadSnapshot = _hasTextInputSnapshot;
+            bool bodyChanged = VillageHudTextRules.SnapshotChanged(_bodyTextInputSnapshot,
+                _previousBodyTextInputSnapshot, hadSnapshot, detailedMode, _lastDetailedMode);
+            bool economyChanged = VillageHudTextRules.SnapshotChanged(_economyTextInputSnapshot,
+                _previousEconomyTextInputSnapshot, hadSnapshot, detailedMode, _lastDetailedMode);
+            _bodyInputsChanged = bodyChanged || layoutChanged || !hadSnapshot;
+            bool changed = _bodyInputsChanged || economyChanged || layoutChanged || !hadSnapshot;
             if (!changed) return false;
-            Array.Copy(_textInputSnapshot, _previousTextInputSnapshot, _textInputSnapshot.Length);
+            Array.Copy(_bodyTextInputSnapshot, _previousBodyTextInputSnapshot, _bodyTextInputSnapshot.Length);
+            Array.Copy(_economyTextInputSnapshot, _previousEconomyTextInputSnapshot, _economyTextInputSnapshot.Length);
             _hasTextInputSnapshot = true;
             _lastDetailedMode = detailedMode;
             return true;
@@ -1198,51 +1292,64 @@ namespace BetterKingdom.Collectors
         private static void RebuildText()
         {
             bool detailedMode = Plugin.VillageHudDetailedMode != null && Plugin.VillageHudDetailedMode.Value;
-            string nextText;
+            StringBuilder builder = _hudTextBuilder;
+            builder.Clear();
+            bool hasLine = false;
             if (!detailedMode)
             {
                 string farmerTarget = _farmerCount < 0 || _farmerTargetCount < 0
-                    ? "Farmers --/--" : "Farmers " + N(_farmerCount) + "/" + N(_farmerTargetCount);
-                nextText = string.Join("\n", new[]
-                {
-                    _populationSummaryLine,
-                    _workerCountLine,
-                    farmerTarget,
-                    _archerLine,
-                    _escortLine,
-                    _knightLine,
-                    _peasantsLine
-                });
+                    ? "Farmers --/--" : "Farmers " + N(_farmerCount).PadLeft(3) + "/" + N(_farmerTargetCount).PadLeft(3);
+                AppendHudLine(builder, ref hasLine, _populationSummaryLine);
+                AppendHudLine(builder, ref hasLine, _cliffSideLine);
+                AppendHudLine(builder, ref hasLine, farmerTarget);
+                AppendHudLine(builder, ref hasLine, _archerLine);
+                AppendHudLine(builder, ref hasLine, _workerCountLine);
+                AppendHudLine(builder, ref hasLine, _escortLine);
+                AppendHudLine(builder, ref hasLine, "ARMY");
+                AppendHudLine(builder, ref hasLine, "           L    R");
+                AppendHudLine(builder, ref hasLine, _armyArcherLine);
+                AppendHudLine(builder, ref hasLine, _knightLine);
+                AppendHudLine(builder, ref hasLine, _armyEscortLine);
+                AppendHudLine(builder, ref hasLine, _pikeLine);
+                AppendHudLine(builder, ref hasLine, _peasantsLine);
             }
             else
             {
-                var lines = new List<string>
-                {
-                    _populationSummaryLine,
-                    _peasantsLine,
-                    _toolLineOne,
-                    _toolLineTwo
-                };
-                if (!string.IsNullOrEmpty(_otherToolLine)) lines.Add(_otherToolLine);
-                lines.Add(_farmerLine + " / " + _farmLine.Trim());
-                if (!string.IsNullOrEmpty(_bakeryLine)) lines.Add(_bakeryLine);
-                lines.Add(_workerCountLine + " · " + _workerSideLine.Trim());
-                lines.Add(_workerAvailabilityLine + " · " + _jobsLine);
-                lines.Add(_archerLine);
-                lines.Add(_archerSidesLine);
-                lines.Add(_archerKnightLine);
-                lines.Add(_escortLine);
-                lines.Add(_knightLine + " · " + _pikeLine.Trim());
-                lines.Add(_wallIntegrityLine);
-                lines.Add(_wallLossLine);
-                lines.Add(_cliffSideLine);
-                nextText = string.Join("\n", lines);
+                AppendHudLine(builder, ref hasLine, _populationSummaryLine);
+                AppendHudLine(builder, ref hasLine, _peasantsLine);
+                AppendHudLine(builder, ref hasLine, _toolLineOne);
+                AppendHudLine(builder, ref hasLine, _toolLineTwo);
+                if (!string.IsNullOrEmpty(_otherToolLine)) AppendHudLine(builder, ref hasLine, _otherToolLine);
+                AppendHudLine(builder, ref hasLine, _farmerLine + " / " + _farmLine.Trim());
+                if (!string.IsNullOrEmpty(_bakeryLine)) AppendHudLine(builder, ref hasLine, _bakeryLine);
+                AppendHudLine(builder, ref hasLine, _workerCountLine + " · " + _workerSideLine.Trim());
+                AppendHudLine(builder, ref hasLine, _workerAvailabilityLine + " · " + _jobsLine);
+                AppendHudLine(builder, ref hasLine, "ARMY");
+                AppendHudLine(builder, ref hasLine, "           L    R");
+                AppendHudLine(builder, ref hasLine, _archerLine);
+                AppendHudLine(builder, ref hasLine, _archerSidesLine);
+                AppendHudLine(builder, ref hasLine, _archerKnightLine);
+                AppendHudLine(builder, ref hasLine, _escortLine);
+                AppendHudLine(builder, ref hasLine, _knightLine);
+                AppendHudLine(builder, ref hasLine, _armyEscortLine);
+                AppendHudLine(builder, ref hasLine, _pikeLine);
+                AppendHudLine(builder, ref hasLine, _wallIntegrityLine);
+                AppendHudLine(builder, ref hasLine, _wallLossLine);
+                AppendHudLine(builder, ref hasLine, _cliffSideLine);
             }
+            string nextText = builder.ToString();
             if (string.Equals(nextText, _text, StringComparison.Ordinal))
             {
                 return;
             }
             _text = nextText;
+        }
+
+        private static void AppendHudLine(StringBuilder builder, ref bool hasLine, string line)
+        {
+            if (hasLine) builder.Append('\n');
+            builder.Append(line ?? string.Empty);
+            hasLine = true;
         }
 
         private static string ReadLegacyValue(string configDirectory, string key, string fallback)
@@ -1392,12 +1499,13 @@ namespace BetterKingdom.Collectors
             _recruitmentTexture = _bakeryTexture = null;
             _hasLatestPopulation = false;
             _hasLatestArcherPopulation = false;
+            _hasLatestSpecialists = false;
+            _latestSpecialists = default(SpecialistPopulationSnapshot);
             _farmerCount = _farmerTargetCount = -1;
             _lastArcherDiagnosticState = null;
             _lastPikeDiagnosticState = null;
             _lastCliffDiagnosticState = null;
             _bankLine = "Bank --";
-            _currencyLine = "Coins -- · Gems --";
             _walletLine = "Wallet --/--";
             _gemsLine = "Gems --";
             _recruitmentLine = "Recruitment UNKNOWN";
@@ -1406,20 +1514,22 @@ namespace BetterKingdom.Collectors
             _peasantsLine = "Peasants --";
             _farmerLine = "Farmers --";
             _escortLine = "Escorts --/--";
+            _armyArcherLine = "Archers    --   --";
+            _armyEscortLine = "Escorts    --   --";
             _knightLine = "Knights --";
-            _pikeLine = "Pikes --";
+            _pikeLine = "Specialists  L --  R --";
             _archerLine = "Archers --";
-            _archerSidesLine = "  Free · Left -- · Right --";
-            _archerKnightLine = "  With knights --";
-            _workerCountLine = "Builders -- / 100";
+            _archerSidesLine = "Free pos   L --  R --";
+            _archerKnightLine = "Guard set  L --  R --";
+            _workerCountLine = "Builders -- / 50";
             _workerSideLine = "  Left -- · Right --";
             _workerAvailabilityLine = "  Busy -- · Free --";
             _farmLine = "Plots -- · Farms --";
             _bakeryLine = null;
             _toolLineOne = "Tools · Bows -- · Hammers --";
-            _toolLineTwo = "       Scythes -- · Pikes --";
+            _toolLineTwo = "       Scythes -- · Specialists --";
             _toolCompactLine = "Bows -- · Hammers --";
-            _toolCompactLineTwo = "Scythes -- · Pikes --";
+            _toolCompactLineTwo = "Scythes -- · Specialists --";
             _otherToolLine = null;
             _jobsLine = "Jobs --";
             _cliffSideLine = "Cliff: —";

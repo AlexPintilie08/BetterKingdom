@@ -329,7 +329,9 @@ namespace BetterKingdom.Collectors
                 return false;
             }
             if (shopType != PayableShop.ShopType.Scythe && shopType != PayableShop.ShopType.Hammer &&
-                shopType != PayableShop.ShopType.Bow && shopType != PayableShop.ShopType.ShopArtisan)
+                shopType != PayableShop.ShopType.Bow && shopType != PayableShop.ShopType.ShopArtisan &&
+                shopType != PayableShop.ShopType.PikeLeft && shopType != PayableShop.ShopType.PikeRight &&
+                shopType != PayableShop.ShopType.NinjaLeft && shopType != PayableShop.ShopType.NinjaRight)
             {
                 error = "PendingShopType=" + PendingShopType + " (" + shopType +
                     ") is valid in the game enum but unsupported by Better Kingdom's AutoBanker purchase coordinator.";

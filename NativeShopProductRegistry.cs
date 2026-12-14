@@ -13,7 +13,10 @@ namespace BetterKingdom.Collectors
     /// </summary>
     internal static class NativeShopProductRegistry
     {
-        private const float ReconcileSeconds = 8f;
+        // Product add/pickup/enable/disable callbacks keep the live index current.
+        // The global Droppable scan is only a repair path and includes unrelated
+        // currency/interactive drops, so keep it infrequent for large worlds.
+        private const float ReconcileSeconds = 30f;
         private const float FirstRepairDelaySeconds = 4f;
         private const float RetrySeconds = 1f;
 
@@ -82,6 +85,14 @@ namespace BetterKingdom.Collectors
                 _ready = false;
                 _needsReconcile = true;
                 _nextReconcile = 0f;
+                return;
+            }
+            if (!_hasCompletedInitialReconcile && !_needsReconcile && _nextReconcile <= 0f)
+            {
+                // NativeShopRegistry's initial PayableShop snapshot runs first. Give
+                // the world four seconds to settle before the broader Droppable repair
+                // scan so the two global queries never stack on scene activation.
+                _nextReconcile = Time.unscaledTime + FirstRepairDelaySeconds;
                 return;
             }
             if (!_needsReconcile && Time.unscaledTime < _nextReconcile) return;
@@ -191,7 +202,9 @@ namespace BetterKingdom.Collectors
 
             bool bakery = shop.GetComponent<Baker>() != null;
             string tag = shop.gameObject.tag;
-            if (!bakery && tag != "ShopScythe" && tag != "ShopHammer" && tag != "ShopBow") return false;
+            if (!bakery && tag != "ShopScythe" && tag != "ShopHammer" && tag != "ShopBow" &&
+                tag != "ShopPikeLeft" && tag != "ShopPikeRight" &&
+                tag != "ShopNinjaLeft" && tag != "ShopNinjaRight") return false;
             Droppable prefab = shop.itemPrefab;
             if (prefab == null) return false;
 

@@ -15,6 +15,11 @@ namespace BetterKingdom.Collectors
         internal int BeggarsEnRoute;
         internal int BeggarsEating;
         internal int Knights;
+        internal int PikemenLeft;
+        internal int PikemenRight;
+        internal int NinjasLeft;
+        internal int NinjasRight;
+        internal bool SpecialistDataKnown;
     }
 
     /// <summary>
@@ -164,6 +169,7 @@ namespace BetterKingdom.Collectors
             if (characters == null) { reason = "native Kingdom.characters registry is unavailable"; return false; }
 
             SeenCharacterIds.Clear();
+            snapshot.SpecialistDataKnown = true;
             try
             {
                 foreach (Character character in characters)
@@ -196,11 +202,36 @@ namespace BetterKingdom.Collectors
                     }
 
                     snapshot.Residents++;
-                    if (owner.GetComponent<Knight>() != null) snapshot.Knights++;
-                    if (owner.GetComponent<Peasant>() != null && owner.GetComponent<Farmer>() == null &&
-                        owner.GetComponent<Worker>() == null && owner.GetComponent<Archer>() == null &&
-                        owner.GetComponent<Knight>() == null)
+                    Knight knight = owner.GetComponent<Knight>();
+                    Peasant peasant = owner.GetComponent<Peasant>();
+                    Farmer farmer = owner.GetComponent<Farmer>();
+                    Worker worker = owner.GetComponent<Worker>();
+                    Archer archer = owner.GetComponent<Archer>();
+                    Pikeman pikeman = owner.GetComponent<Pikeman>();
+                    Ninja ninja = owner.GetComponent<Ninja>();
+                    if (knight != null) snapshot.Knights++;
+                    if (peasant != null && farmer == null && worker == null && archer == null && knight == null)
                         snapshot.AvailablePeasants++;
+                    if (pikeman != null && ninja != null)
+                    {
+                        snapshot.SpecialistDataKnown = false;
+                        continue;
+                    }
+                    if (pikeman != null || ninja != null)
+                    {
+                        Side side = pikeman != null ? GameAccess.Read<Side>(pikeman, "side") : GameAccess.Read<Side>(ninja, "side");
+                        if (side == Side.Left)
+                        {
+                            if (pikeman != null) snapshot.PikemenLeft = checked(snapshot.PikemenLeft + 1);
+                            else snapshot.NinjasLeft = checked(snapshot.NinjasLeft + 1);
+                        }
+                        else if (side == Side.Right)
+                        {
+                            if (pikeman != null) snapshot.PikemenRight = checked(snapshot.PikemenRight + 1);
+                            else snapshot.NinjasRight = checked(snapshot.NinjasRight + 1);
+                        }
+                        else snapshot.SpecialistDataKnown = false;
+                    }
                 }
 
                 if ((long)snapshot.BeggarsEnRoute + snapshot.BeggarsEating > snapshot.Beggars)
@@ -293,14 +324,24 @@ namespace BetterKingdom.Collectors
             if (!AutoBankerRuntime.TryCountUsableFarmPlots(kingdom, out int usableFarmlandPlots))
             { reason = "usable native farmland count is unavailable"; return false; }
 
-            int builderTarget = Plugin.WorkerTarget == null ? 100 : Math.Max(0, Plugin.WorkerTarget.Value);
+            int builderTarget = Plugin.WorkerTarget == null ? 50 : Math.Max(0, Plugin.WorkerTarget.Value);
             int independentArcherTarget = Plugin.IndependentArcherCap == null ? 100 : Math.Max(0, Plugin.IndependentArcherCap.Value);
             int reservePeasants = Plugin.ReservePeasants == null ? 0 : Math.Max(0, Plugin.ReservePeasants.Value);
             long escortTarget = (long)Math.Max(0, archers.KnightAttached) + Math.Max(0, archers.AvailableKnightSlots);
             int escortArchers = escortTarget > int.MaxValue ? int.MaxValue : (int)escortTarget;
 
+            int specialistTarget = 0;
+            if (Plugin.EnableSpecialistAutoRecruitment != null && Plugin.EnableSpecialistAutoRecruitment.Value &&
+                SpecialistPopulationResolver.TryRead(kingdom, out SpecialistPopulationSnapshot specialists, out _))
+            {
+                int targetPerSide = Plugin.SpecialistTargetPerSide == null
+                    ? 10 : Math.Max(0, Plugin.SpecialistTargetPerSide.Value);
+                long totalSpecialists = (long)targetPerSide * specialists.SupportedSideCount;
+                specialistTarget = totalSpecialists > int.MaxValue ? int.MaxValue : (int)totalSpecialists;
+            }
+
             requiredPopulation = RequiredPopulation(usableFarmlandPlots, builderTarget, independentArcherTarget,
-                escortArchers, reservePeasants, population.Knights);
+                escortArchers, reservePeasants, population.Knights, specialistTarget);
             deficit = PopulationDeficit(requiredPopulation, population.Residents);
             return true;
         }
@@ -335,10 +376,14 @@ namespace BetterKingdom.Collectors
 
         internal static int RequiredPopulation(int farmers, int builders, int independentArchers,
             int escortArchers, int reservePeasants, int knights)
+        { return RequiredPopulation(farmers, builders, independentArchers, escortArchers, reservePeasants, knights, 0); }
+
+        internal static int RequiredPopulation(int farmers, int builders, int independentArchers,
+            int escortArchers, int reservePeasants, int knights, int specialists)
         {
             long total = (long)Math.Max(0, farmers) + Math.Max(0, builders) +
                 Math.Max(0, independentArchers) + Math.Max(0, escortArchers) +
-                Math.Max(0, reservePeasants) + Math.Max(0, knights);
+                Math.Max(0, reservePeasants) + Math.Max(0, knights) + Math.Max(0, specialists);
             return total > int.MaxValue ? int.MaxValue : (int)total;
         }
 
